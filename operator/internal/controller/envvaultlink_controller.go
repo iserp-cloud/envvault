@@ -82,6 +82,7 @@ type LinkReconciler struct {
 	byTarget map[string]string // kind/namespace/name -> link id
 	push     map[string]*pushState
 	failures map[string]int
+	hubPush  map[string]struct{}          // link ids woken by a hub push, not by the poll
 	reports  map[string]vault.AgentReport // latest per link
 	sent     map[string]vault.AgentReport // last accepted by the hub
 	resent   time.Time                    // when everything was last re-sent regardless of change
@@ -95,6 +96,7 @@ func (l *LinkReconciler) init() {
 	l.byTarget = map[string]string{}
 	l.push = map[string]*pushState{}
 	l.failures = map[string]int{}
+	l.hubPush = map[string]struct{}{}
 	l.reports = map[string]vault.AgentReport{}
 	l.sent = map[string]vault.AgentReport{}
 	l.events = make(chan event.TypedGenericEvent[*metav1.PartialObjectMetadata], 256)
@@ -213,6 +215,12 @@ func (l *LinkReconciler) linksFor(_ context.Context, obj client.Object) []reconc
 
 // Start runs the poll loop: ask the hub for the links, start and stop work to match, report back.
 func (l *LinkReconciler) Start(ctx context.Context) error {
+	go watchHub(ctx, l.Interval, func(ctx context.Context) (*vault.Client, error) {
+		_, hub, err := l.connect(ctx)
+		return hub, err
+	}, func(change vault.EnvChange) {
+		l.deliverHubPush(ctx, change)
+	})
 	log := logf.FromContext(ctx).WithName("links")
 	t := time.NewTicker(l.Interval)
 	defer t.Stop()
@@ -328,6 +336,7 @@ func (l *LinkReconciler) poll(ctx context.Context) error {
 			gone = append(gone, k)
 			delete(l.push, id)
 			delete(l.failures, id)
+			delete(l.hubPush, id)
 			delete(l.reports, id)
 			delete(l.sent, id)
 		}
@@ -489,6 +498,7 @@ func (l *LinkReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.
 	if !ok || tok == nil {
 		return ctrl.Result{}, nil // removed, or not connected yet; the poll starts it again
 	}
+	fromPush := l.consumeHubPush(id)
 
 	var (
 		wrote bool
@@ -560,7 +570,53 @@ func (l *LinkReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.
 		l.reports[id] = report
 	}
 	l.mu.Unlock()
+	if fromPush {
+		logf.FromContext(ctx).Info("hub push applied", "namespace", k.Namespace, "target", k.SecretName, "kind", kindOfLink(k), "project", k.Project, "environment", k.Environment, "wrote", wrote, "keys", keys)
+	}
 	return ctrl.Result{RequeueAfter: jitter(backoff(defRefresh, failures))}, nil
+}
+
+// deliverHubPush wakes pull links for one environment. Push links keep their own watch of the Secret:
+// a hub edit must not be written back over the Secret that owns those keys.
+func (l *LinkReconciler) deliverHubPush(ctx context.Context, change vault.EnvChange) []string {
+	l.mu.Lock()
+	tenant := ""
+	if l.tok != nil {
+		tenant = l.tok.W
+	}
+	var ids []string
+	for id, k := range l.links {
+		if k.Direction == "push" {
+			continue
+		}
+		if change.TenantID != "" && tenant != "" && change.TenantID != tenant {
+			continue
+		}
+		if !strings.EqualFold(k.Project, change.Project) || !strings.EqualFold(k.Environment, change.Environment) {
+			continue
+		}
+		ids = append(ids, id)
+		l.hubPush[id] = struct{}{}
+	}
+	l.mu.Unlock()
+	if len(ids) == 0 {
+		return nil
+	}
+	logf.FromContext(ctx).Info("hub push to kubernetes", "project", change.Project, "environment", change.Environment, "updatedAt", change.UpdatedAt, "removed", change.Removed, "links", len(ids))
+	for _, id := range ids {
+		if !l.enqueue(ctx, id) {
+			return ids
+		}
+	}
+	return ids
+}
+
+func (l *LinkReconciler) consumeHubPush(id string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	_, ok := l.hubPush[id]
+	delete(l.hubPush, id)
+	return ok
 }
 
 func truncate(s string, n int) string {

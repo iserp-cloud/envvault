@@ -57,6 +57,7 @@ type Client struct {
 	base   string
 	bearer string
 	http   *http.Client
+	watch  *http.Client // no overall timeout: a push stream stays open until the caller cancels it
 
 	mu      sync.Mutex
 	expiry  time.Time // when the token stops working; zero when the hub does not say
@@ -117,20 +118,26 @@ func NewClient(base, bearer string, opts TLSOptions) (*Client, error) {
 		}
 		cfg.RootCAs = pool
 	}
+	transport := &http.Transport{
+		TLSClientConfig:     cfg,
+		Proxy:               http.ProxyFromEnvironment,
+		ForceAttemptHTTP2:   true,
+		MaxIdleConnsPerHost: 2,
+		IdleConnTimeout:     60 * time.Second, // never keep a connection open indefinitely
+	}
+	// Never follow a redirect: it would carry the bearer token somewhere else.
+	noRedirect := func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return &Client{
 		base:   strings.TrimRight(base, "/"),
 		bearer: bearer,
 		http: &http.Client{
-			Timeout: 30 * time.Second,
-			Transport: &http.Transport{
-				TLSClientConfig:     cfg,
-				Proxy:               http.ProxyFromEnvironment,
-				ForceAttemptHTTP2:   true,
-				MaxIdleConnsPerHost: 2,
-				IdleConnTimeout:     60 * time.Second, // never keep a connection open indefinitely
-			},
-			// Never follow a redirect: it would carry the bearer token somewhere else.
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+			Timeout:       30 * time.Second,
+			Transport:     transport,
+			CheckRedirect: noRedirect,
+		},
+		watch: &http.Client{
+			Transport:     transport,
+			CheckRedirect: noRedirect,
 		},
 	}, nil
 }

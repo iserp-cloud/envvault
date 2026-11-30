@@ -73,6 +73,7 @@ export {
   deleteEnvironmentVersion,
   MAX_ENV_HISTORY,
   listEnvironmentsForUser,
+  listReadableEnvironments,
   upsertEnvironmentKey,
   getEnvironmentKey,
   deleteEnvironmentKey,

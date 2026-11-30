@@ -490,6 +490,43 @@ export async function listEnvironmentsForUser(
   }));
 }
 
+/** Identity and version only: the watch stream must not carry a key or a payload. */
+export async function listReadableEnvironments(
+  db: Kysely<DbSchema>,
+  username: string,
+): Promise<Array<{ tenantId: string; project: string; environment: string; updatedAt: string }>> {
+  const rows = await db
+    .selectFrom("environment_keys")
+    .innerJoin("environments", (join) =>
+      join
+        .onRef("environments.tenant_id", "=", "environment_keys.tenant_id")
+        .onRef("environments.project_name", "=", "environment_keys.project_name")
+        .onRef("environments.name", "=", "environment_keys.env_name"),
+    )
+    .innerJoin("environment_acl", (join) =>
+      join
+        .onRef("environment_acl.tenant_id", "=", "environment_keys.tenant_id")
+        .onRef("environment_acl.project_name", "=", "environment_keys.project_name")
+        .onRef("environment_acl.env_name", "=", "environment_keys.env_name")
+        .onRef("environment_acl.username", "=", "environment_keys.username"),
+    )
+    .select([
+      "environments.tenant_id",
+      "environments.project_name",
+      "environments.name",
+      "environments.updated_at",
+    ])
+    .where("environment_keys.username", "=", username)
+    .execute();
+
+  return rows.map((row) => ({
+    tenantId: row.tenant_id,
+    project: row.project_name,
+    environment: row.name,
+    updatedAt: row.updated_at,
+  }));
+}
+
 export async function upsertEnvironmentKey(
   db: Kysely<DbSchema>,
   row: EnvironmentKeyRow,
