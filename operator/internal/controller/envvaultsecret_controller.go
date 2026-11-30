@@ -9,6 +9,7 @@ import (
 	"math/rand/v2"
 	"reflect"
 	"strings"
+	"sync"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -23,8 +24,12 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/controller-runtime/pkg/event"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
+	"sigs.k8s.io/controller-runtime/pkg/source"
 
 	v1 "github.com/iserp-cloud/envvault/operator/api/v1alpha1"
 	"github.com/iserp-cloud/envvault/operator/internal/vault"
@@ -89,7 +94,50 @@ type Reconciler struct {
 	Recorder record.EventRecorder
 
 	clients clientCache
+
+	watchMu   sync.Mutex
+	watchCtx  context.Context
+	interests map[types.NamespacedName]hubInterest
+	watches   map[string]context.CancelFunc
+	hubPush   map[types.NamespacedName]struct{}
+	events    chan event.TypedGenericEvent[*metav1.PartialObjectMetadata]
 }
+
+// hubInterest is one EnvVaultSecret waiting on a hub client's push stream.
+type hubInterest struct {
+	client                       *vault.Client
+	tenant, project, environment string
+}
+
+// watchRuntime starts push streams once this process is the leader. The poll still runs if it never connects.
+type watchRuntime struct{ r *Reconciler }
+
+func (w watchRuntime) Start(ctx context.Context) error {
+	w.r.watchMu.Lock()
+	w.r.watchCtx = ctx
+	seen := map[*vault.Client]struct{}{}
+	var clients []*vault.Client
+	for _, interest := range w.r.interests {
+		if interest.client == nil {
+			continue
+		}
+		if _, ok := seen[interest.client]; ok {
+			continue
+		}
+		seen[interest.client] = struct{}{}
+		clients = append(clients, interest.client)
+	}
+	w.r.watchMu.Unlock()
+	for _, hub := range clients {
+		w.r.watchMu.Lock()
+		w.r.ensureWatchLocked(hub)
+		w.r.watchMu.Unlock()
+	}
+	<-ctx.Done()
+	return nil
+}
+
+func (watchRuntime) NeedLeaderElection() bool { return true }
 
 // +kubebuilder:rbac:groups=envvault.io,resources=envvaultsecrets,verbs=get;list;watch
 // +kubebuilder:rbac:groups=envvault.io,resources=envvaultsecrets/status,verbs=get;update;patch
@@ -99,10 +147,18 @@ type Reconciler struct {
 // +kubebuilder:rbac:groups=apps,resources=deployments;statefulsets;daemonsets,verbs=get;patch
 
 func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
+	r.events = make(chan event.TypedGenericEvent[*metav1.PartialObjectMetadata], 256)
+	if err := mgr.Add(watchRuntime{r}); err != nil {
+		return err
+	}
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&v1.EnvVaultSecret{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		Owns(&corev1.Secret{}).
 		Owns(&corev1.ConfigMap{}).
+		WatchesRawSource(source.Channel(r.events, handler.TypedEnqueueRequestsFromMapFunc(
+			func(_ context.Context, obj *metav1.PartialObjectMetadata) []reconcile.Request {
+				return []reconcile.Request{{NamespacedName: types.NamespacedName{Namespace: obj.Namespace, Name: obj.Name}}}
+			}))).
 		WithOptions(controller.Options{MaxConcurrentReconciles: max(r.Concurrency, 1)}).
 		Complete(r)
 }
@@ -139,11 +195,16 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	log := logf.FromContext(ctx)
 	var cr v1.EnvVaultSecret
 	if err := r.Get(ctx, req.NamespacedName, &cr); err != nil {
+		if apierrors.IsNotFound(err) {
+			r.untrack(req.NamespacedName)
+		}
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 	if !cr.DeletionTimestamp.IsZero() {
+		r.untrack(req.NamespacedName)
 		return ctrl.Result{}, nil
 	}
+	fromPush := r.consumeHubPush(req.NamespacedName)
 
 	orig := cr.DeepCopy()
 	started := time.Now()
@@ -173,6 +234,17 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 			Type: condReady, Status: metav1.ConditionTrue, Reason: reasonSynced, Message: "Secret is up to date", ObservedGeneration: cr.Generation,
 		})
 	}
+	if fromPush {
+		target := cr.Spec.Target.Name
+		if target == "" {
+			target = cr.Name
+		}
+		wrote, keys := false, 0
+		if serr == nil {
+			target, wrote, keys = synced.target, synced.wrote, synced.keys
+		}
+		log.Info("hub push applied", "namespace", cr.Namespace, "target", target, "project", cr.Spec.Project, "environment", cr.Spec.Environment, "wrote", wrote, "keys", keys)
+	}
 	if !reflect.DeepEqual(orig.Status, cr.Status) {
 		patched := time.Now()
 		if err := r.Status().Patch(ctx, &cr, client.MergeFrom(orig)); err != nil && !apierrors.IsNotFound(err) {
@@ -188,6 +260,119 @@ type syncResult struct {
 	keys    int
 	wrote   bool
 	target  string
+}
+
+func (r *Reconciler) track(nn types.NamespacedName, hub *vault.Client, tenant, project, environment string) {
+	r.watchMu.Lock()
+	defer r.watchMu.Unlock()
+	if r.interests == nil {
+		r.interests = map[types.NamespacedName]hubInterest{}
+	}
+	previous, had := r.interests[nn]
+	r.interests[nn] = hubInterest{client: hub, tenant: tenant, project: project, environment: environment}
+	if had && previous.client != hub {
+		r.stopWatchIfIdleLocked(previous.client)
+	}
+	r.ensureWatchLocked(hub)
+}
+
+func (r *Reconciler) untrack(nn types.NamespacedName) {
+	r.watchMu.Lock()
+	defer r.watchMu.Unlock()
+	interest, ok := r.interests[nn]
+	if !ok {
+		return
+	}
+	delete(r.interests, nn)
+	delete(r.hubPush, nn)
+	r.stopWatchIfIdleLocked(interest.client)
+}
+
+func (r *Reconciler) ensureWatchLocked(hub *vault.Client) {
+	if r.watchCtx == nil || hub == nil {
+		return
+	}
+	key := fmt.Sprintf("%p", hub)
+	if r.watches == nil {
+		r.watches = map[string]context.CancelFunc{}
+	}
+	if _, ok := r.watches[key]; ok {
+		return
+	}
+	ctx, cancel := context.WithCancel(r.watchCtx)
+	r.watches[key] = cancel
+	go watchHub(ctx, defRefresh, func(context.Context) (*vault.Client, error) {
+		return hub, nil
+	}, func(change vault.EnvChange) {
+		r.deliverHubPush(ctx, hub, change)
+	})
+}
+
+func (r *Reconciler) stopWatchIfIdleLocked(hub *vault.Client) {
+	if hub == nil {
+		return
+	}
+	for _, interest := range r.interests {
+		if interest.client == hub {
+			return
+		}
+	}
+	key := fmt.Sprintf("%p", hub)
+	cancel, ok := r.watches[key]
+	if !ok {
+		return
+	}
+	cancel()
+	delete(r.watches, key)
+}
+
+func (r *Reconciler) deliverHubPush(ctx context.Context, hub *vault.Client, change vault.EnvChange) {
+	r.watchMu.Lock()
+	var hits []types.NamespacedName
+	for nn, interest := range r.interests {
+		if interest.client != hub {
+			continue
+		}
+		if change.TenantID != "" && change.TenantID != interest.tenant {
+			continue
+		}
+		if !strings.EqualFold(interest.project, change.Project) || !strings.EqualFold(interest.environment, change.Environment) {
+			continue
+		}
+		hits = append(hits, nn)
+		if r.hubPush == nil {
+			r.hubPush = map[types.NamespacedName]struct{}{}
+		}
+		r.hubPush[nn] = struct{}{}
+	}
+	r.watchMu.Unlock()
+	log := logf.FromContext(ctx).WithName("hub-push")
+	for _, nn := range hits {
+		log.Info("hub push to kubernetes", "namespace", nn.Namespace, "name", nn.Name, "project", change.Project, "environment", change.Environment, "updatedAt", change.UpdatedAt, "removed", change.Removed)
+		r.enqueue(ctx, nn)
+	}
+}
+
+func (r *Reconciler) consumeHubPush(nn types.NamespacedName) bool {
+	r.watchMu.Lock()
+	defer r.watchMu.Unlock()
+	_, ok := r.hubPush[nn]
+	delete(r.hubPush, nn)
+	return ok
+}
+
+func (r *Reconciler) enqueue(ctx context.Context, nn types.NamespacedName) {
+	if r.events == nil {
+		return
+	}
+	obj := &metav1.PartialObjectMetadata{}
+	obj.Namespace, obj.Name = nn.Namespace, nn.Name
+	select {
+	case r.events <- event.TypedGenericEvent[*metav1.PartialObjectMetadata]{Object: obj}:
+	case <-ctx.Done():
+	default:
+		logf.FromContext(ctx).Info("hub push queue is full; the refresh interval will catch this one", "namespace", nn.Namespace, "name", nn.Name)
+	}
 }
 
 func (r *Reconciler) secretValue(ctx context.Context, ns string, ref v1.SecretKeyRef, defKey string) ([]byte, *syncError) {
@@ -259,6 +444,7 @@ func (r *Reconciler) sync(ctx context.Context, cr *v1.EnvVaultSecret) (*syncResu
 	}
 
 	noteExpiry(ctx, hub, &cr.Status.TokenExpiresAt)
+	r.track(types.NamespacedName{Namespace: cr.Namespace, Name: cr.Name}, hub, tok.W, cr.Spec.Project, cr.Spec.Environment)
 
 	targetName := cr.Spec.Target.Name
 	if targetName == "" {

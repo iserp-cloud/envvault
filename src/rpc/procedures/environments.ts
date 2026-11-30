@@ -1,4 +1,5 @@
 import { deleteK8sLinksForEnv } from "../../db/k8s.js";
+import { publishEnvChange } from "../../k8s/watch.js";
 import { ORPCError } from "@orpc/server";
 import { recordAudit } from "../../audit.js";
 import { z } from "zod";
@@ -192,6 +193,7 @@ export const environmentsDelete = authed
     }
     await deleteK8sLinksForEnv(db, input.tenantId, input.project, envName);
     await recordAudit(context, { actor: username, action: "env.delete", tenantId: input.tenantId, target: `${input.project}/${envName}` });
+    if (removed === "removed") publishEnvChange();
     return { ok: true as const };
   });
 
@@ -255,6 +257,7 @@ export const environmentsSaveEnv = authed
     }
     await touchProject(db, input.tenantId, input.project, updatedAt);
     await recordAudit(context, { actor: username, action: "env.save", tenantId: input.tenantId, target: `${input.project}/${envName}` });
+    publishEnvChange();
     return { name: envName, updatedAt };
   });
 
@@ -435,6 +438,7 @@ export const environmentsRotate = authed
     await touchProject(db, input.tenantId, input.project, updatedAt);
     const removed = [...allowed].filter((u) => !users.has(u));
     await recordAudit(context, { actor, action: "env.rotate", tenantId: input.tenantId, target: `${input.project}/${envName}`, detail: removed.length ? `revoked: ${removed.join(", ")}` : "" });
+    publishEnvChange();
     return { ok: true as const, updatedAt };
   });
 

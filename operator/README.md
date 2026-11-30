@@ -119,7 +119,7 @@ Instead of writing a resource per Secret, install the operator once with a **clu
    ```
 2. Apply `install.yaml`. The operator starts reading the token Secret as soon as it exists, so the order of steps 1 and 2 doesn't matter. Links may use any namespace unless you limit them with the ConfigMap below. It then shows as **Operator connected** with its version and the namespaces it may write to.
 3. On an environment, pick a direction, a namespace, a name and a **key group**, choose Secret or ConfigMap, and press **Link**.
-   - **Vault → Secret** creates the Secret and keeps it in step with the environment (a hub edit arrives within about a minute).
+   - **Vault → Secret** creates the Secret and keeps it in step with the environment. A hub edit is pushed to the cluster at once; the poll (about a minute) is the fallback if that channel is down.
    - **Secret → Vault** pushes the keys of an existing Secret into the environment (a Secret edit arrives within about a second).
 
 | Flag | |
@@ -187,7 +187,7 @@ Link `default` as the ConfigMap `app-config` and `db` as the Secret `app-db`, an
 ## Behaviour
 
 - **Only changes are downloaded.** Every interval the operator asks the hub for the environment's version; it downloads and decrypts only when that changed. Each download shows as an `env.read` in the hub's audit log.
-- **Not instant.** The hub has no push channel, so a change appears within one `refreshInterval`.
+- **Hub push, with the interval as fallback.** The operator keeps `GET /k8s/watch` open. A save, rotation, or delete sends the environment's name and version, never the values, and the operator syncs that Secret or ConfigMap immediately. The log lines are `hub push to kubernetes` when the event arrives and `hub push applied` when the sync finishes. If the stream drops, or the hub has no channel (an older hub, or the Cloudflare worker), the refresh interval still applies. `restartOn` is unchanged: pods roll only for the workloads listed there.
 - **Self-healing.** If the Secret is edited or deleted, it is put back (within about one interval).
 - **Backs off when something is wrong.** After repeated failures a resource is retried less often (doubling up to 5 minutes), and its status shows `consecutiveFailures`. It goes back to the normal interval as soon as it works again.
 - **Never overwrites by default.** If the target Secret exists and wasn't created by this resource, the operator refuses (`TargetConflict`) and the message gives the fix. To let it take over a Secret that is already there, either annotate that Secret (the cluster owner's say): `kubectl -n <ns> annotate secret <name> envvault.io/adopt=true`, or tick "Take over this Secret if it already exists" on the link in the dashboard (the **Take over** button on a conflicted link does the same later). The Secret's contents are then replaced by the environment's values and the annotation is removed. A Secret that another link, an `EnvVaultSecret` or a push source owns is never taken over, whatever either side says. This is also how to re-link a name after unlinking it: unlinking leaves the Secret in place as an ordinary Secret.

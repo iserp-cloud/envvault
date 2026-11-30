@@ -54,7 +54,7 @@ Deleting an environment or project in the dashboard, or revoking the cluster's t
 
 Hundreds of links are fine: a 800-link test on a local cluster used about 40 MB and every Secret was written and updated within a minute or two.
 
-Pull links reach the Secret within about a minute and push links within about a second. After an operator restart, links resume from the hub with nothing to re-apply. Unlinking leaves the Secret in place.
+A hub edit reaches a pull link at once (`hub push to kubernetes`, then `hub push applied` in the operator log). If that stream is down the same edit arrives on the next poll, about a minute; the log says `hub has no push channel` or `hub push channel closed`. Push links (Secret → vault) still move within about a second, from the Secret watch. After an operator restart, links resume from the hub with nothing to re-apply. Unlinking leaves the Secret in place. `restartOn` is still the only thing that rolls pods.
 
 ## Token expiry
 

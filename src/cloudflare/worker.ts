@@ -158,6 +158,15 @@ export default {
       );
     }
 
+    // The node hub holds this stream. A worker isolate cannot, and serving the dashboard here
+    // would look like a live channel to the operator.
+    if (url.pathname === "/k8s/watch") {
+      return Response.json(
+        { error: "Not found" },
+        { status: 404, headers: securityHeaders("application/json") },
+      );
+    }
+
     const resolved = resolveConnectionString(env);
     if (!resolved) {
       console.error("[envvault] No database configured");

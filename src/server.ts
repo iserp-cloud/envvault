@@ -20,6 +20,7 @@ import { trustedProxyHops } from "./ratelimit.js";
 import { ensureSetupToken } from "./setup-token.js";
 import { redirectingFront, tlsFromEnv } from "./tls.js";
 import { sql } from "kysely";
+import { handleK8sWatch } from "./k8s/watch.js";
 import { bodyLimitViolation, resolveCorsOrigin, securityHeaders } from "./security.js";
 
 const __dirname = fileURLToPath(new URL(".", import.meta.url));
@@ -155,6 +156,12 @@ export async function startServer(options: ServeOptions = {}): Promise<void> {
         "WARNING: requests carry X-Forwarded-For but ENVVAULT_TRUSTED_PROXIES is not set. " +
           "Every client is treated as one address, so rate limits are shared. Set it to the number of proxies in front of the hub.",
       );
+    }
+
+    // Operator push channel. Not an RPC call: it stays open and emits environment versions.
+    if (url.pathname === "/k8s/watch") {
+      await handleK8sWatch(req, res, db);
+      return;
     }
 
     // Liveness / readiness for Docker and Kubernetes probes.
