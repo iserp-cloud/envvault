@@ -122,7 +122,7 @@ describe("include: which projects a root pulls in", () => {
       [
         { name: "backend-cli/admin", project: "backend-cli", env: "admin", tenant: "iserp-v2", create: true, merge: false, file: "backend/cli/.env.admin" },
         { name: "backend-cli/dev", project: "backend-cli", env: "dev", tenant: "iserp-v2", create: true, merge: false, file: "backend/cli/.env.dev" },
-        { name: "module-accounting", project: "module-accounting", env: "admin", tenant: "iserp-v2", create: true, merge: false, file: "module/accounting/.env.admin" },
+        { name: "module-accounting/admin", project: "module-accounting", env: "admin", tenant: "iserp-v2", create: true, merge: false, file: "module/accounting/.env.admin" },
         { name: "module-billing/dev", project: "module-billing", env: "dev", tenant: "iserp-v2", create: true, merge: false, file: "module/billing/.env.dev" },
         { name: "module-billing/prod", project: "module-billing", env: "prod", tenant: "iserp-v2", create: false, merge: false, file: "module/billing/.env.prod" },
       ],
@@ -134,7 +134,7 @@ describe("include: which projects a root pulls in", () => {
     const dir = repo(MONOREPO);
     const byName = Object.fromEntries(loadTree(dir)!.targets.map((t) => [t.name, t.source]));
     assert.deepEqual(byName["backend-cli/admin"], { file: join(dir, "backend/cli/envvault.toml"), key: "env.admin" });
-    assert.deepEqual(byName["module-accounting"], { file: join(dir, "module/accounting/envvault.toml"), key: "(config root)" });
+    assert.deepEqual(byName["module-accounting/admin"], { file: join(dir, "module/accounting/envvault.toml"), key: "(config root)" });
     assert.deepEqual(byName["module-billing/prod"], { file: join(dir, "module/billing/envvault.json"), key: "env.prod" });
   });
 
@@ -170,7 +170,7 @@ describe("include: which projects a root pulls in", () => {
       "envvault.toml": "include = ['a/*', 'a/one']\n",
       "a/one/envvault.toml": `project = 'one'\nenv = 'dev'\n`,
     });
-    assert.deepEqual(loadTree(twice)!.targets.map((t) => t.name), ["one"]);
+    assert.deepEqual(loadTree(twice)!.targets.map((t) => t.name), ["one/dev"]);
   });
 
   it("** matches nested directories; a directory with both config files is refused", () => {
@@ -199,7 +199,7 @@ describe("include: which projects a root pulls in", () => {
 
   it("a root that only includes has no target of its own", () => {
     const dir = repo({ "envvault.toml": "include = ['svc']\n", "svc/envvault.toml": `project = 'svc'\nenv = 'dev'\n` });
-    assert.deepEqual(loadTree(dir)!.targets.map((t) => t.name), ["svc"]);
+    assert.deepEqual(loadTree(dir)!.targets.map((t) => t.name), ["svc/dev"]);
   });
 });
 
@@ -217,7 +217,7 @@ describe("include: settings inherit root → project file → env table, nearest
     // table over project file over root, and `env` renames the environment while the key names the target
     assert.deepEqual([t["elsewhere/b"]!.tenant, t["elsewhere/b"]!.create, t["elsewhere/b"]!.env, t["elsewhere/b"]!.project], ["table-ws", true, "bee", "elsewhere"]);
     // a project with only top-level settings is one target using the root's env and project
-    assert.deepEqual([t["shared"]!.env, t["shared"]!.tenant, t["shared"]!.create, relative(dir, t["shared"]!.file)], ["dev", "root-ws", true, "q/.env.q"]);
+    assert.deepEqual([t["shared/dev"]!.env, t["shared/dev"]!.tenant, t["shared/dev"]!.create, relative(dir, t["shared/dev"]!.file)], ["dev", "root-ws", true, "q/.env.q"]);
   });
 
   it("the root's file is not inherited: each environment names its own", () => {
@@ -270,14 +270,14 @@ describe("a project config: env tables, a single env, or a tree", () => {
     assert.deepEqual(loadTree(dir)!.targets.map((t) => [t.name, t.env]), [
       ["a/dev", "dev"],
       ["a/prod", "prod"],
-      ["b", "qa"],
+      ["b/qa", "qa"],
       ["web", "dev"],
       ["web/api", "prod"],
     ]);
   });
 
   it("using both forms of env in one file is an error", () => {
-    assert.throws(() => parseTreeConfig(`project = 'p'\nenv = 'dev'\n[env.prod]\nfile = '.env.prod'\n`, "toml"), /redefine|Invalid TOML/i);
+    assert.throws(() => parseTreeConfig(`project = 'p'\nenv = 'dev'\n[env.prod]\nfile = '.env.prod'\n`, "toml"), /set as a name .* and as tables/);
     assert.throws(() => parseTreeConfig(`project = 'p'\n[env.dev]\n[tree.web]\n`, "toml"), /either \[env\.\*\] tables or \[tree\.\*\] nodes/);
     assert.throws(() => parseTreeConfig(`project = 'p'\nfile = '.env'\n[env.dev]\n`, "toml"), /top-level "file" can't be combined with \[env\.\*\] tables/);
     assert.throws(() => parseTreeConfig(`[env.dev]\npath = 'x'\n`, "toml"), /env\.dev: "path" isn't allowed in an environment table/);
@@ -359,6 +359,14 @@ describe("running inside a project folder", () => {
     assert.deepEqual(loadTree(join(single, "svc"))!.targets.map((t) => t.name), ["."]);
   });
 
+  it("an included project with a single env is named <project>/<env>, like the table form", () => {
+    const dir = repo({
+      "envvault.toml": `include = ['web']\n`,
+      "web/envvault.toml": `project = 'web'\nenv = 'dev'\n`,
+    });
+    assert.deepEqual(loadTree(dir)!.targets.map((t) => t.name), ["web/dev"]);
+  });
+
   it("two roots including the same directory is an error", () => {
     const dir = repo({
       "envvault.toml": `include = ['pkgs/app']\n`,
@@ -381,12 +389,12 @@ describe("running inside a project folder", () => {
     process.env.ENVVAULT_CONFIG_DIR = join(root, ".cfg");
     console.log = (...a: unknown[]) => void out.push(a.join(" "));
     try {
-      const list = async (where: string) => {
+      const list = async (where: string, ...flags: string[]) => {
         process.chdir(where);
         out.length = 0;
         const program = new Command().exitOverride();
         registerTree(program);
-        await program.parseAsync(["node", "envvault", "tree", "list", "--offline", "--json"]);
+        await program.parseAsync(["node", "envvault", "tree", "list", "--offline", "--json", ...flags]);
         return JSON.parse(out.join("\n"));
       };
       const project = await list(join(root, "backend/cli"));
@@ -396,7 +404,9 @@ describe("running inside a project folder", () => {
       assert.equal(project.targets[0].source.file, join(root, "backend/cli/envvault.toml"));
       const all = await list(root);
       assert.equal(all.targets.length, 5);
-      assert.ok(all.warnings.length > 0, "env files that do not exist yet are push warnings");
+      assert.deepEqual(all.warnings, [], "missing files are a push concern: plain list stays quiet");
+      const checked = await list(root, "--check-files");
+      assert.ok(checked.warnings.length > 0, "--check-files previews what a push would skip");
       // Prefix selection: `tree list backend-cli` and `tree pull backend-cli` pick every environment of a project.
       assert.deepEqual(filterTargets(loadTree(root)!.targets, ["module-billing"]).map((t) => t.name), ["module-billing/dev", "module-billing/prod"]);
     } finally {

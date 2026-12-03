@@ -14,9 +14,45 @@ import { loadTargetAccess, syncTree } from "./sync.js";
 import { loadConfig } from "../config.js";
 import { describeAccess } from "@envvault/shared";
 import { validateTargets } from "../tree-validate.js";
-import { c, hint, info, printJson, printTable, rel, success, warn } from "../ui.js";
+import { c, hint, info, printJson, rel, success, warn } from "../ui.js";
 
 const CONFIG_OPTION = `Config file (default: the nearest ${TREE_FILE_NAMES.join(" / ")})`;
+
+type TreeTarget = ReturnType<typeof filterTargets>[number];
+type Branch = { label: string; target?: TreeTarget; children: Map<string, Branch> };
+
+/**
+ * Print targets as a tree: a target's name is its key path, so `web/api` sits under `web`. A branch that is only a
+ * group has no details; one that is also a target (`web` and `web/api`) shows both. Details line up in one column.
+ */
+export function printTargetTree(targets: TreeTarget[], details: (t: TreeTarget) => string[]): void {
+  const top: Branch = { label: "", children: new Map() };
+  for (const t of targets) {
+    let at = top;
+    for (const part of t.name.split("/")) {
+      let next = at.children.get(part);
+      if (!next) at.children.set(part, (next = { label: part, children: new Map() }));
+      at = next;
+    }
+    at.target = t;
+  }
+  const visible = (x: string) => x.replace(/\x1b\[[0-9;]*m/g, "");
+  const rows: Array<{ left: string; target?: TreeTarget }> = [];
+  const walk = (branch: Branch, prefix: string): void => {
+    const kids = [...branch.children.values()];
+    kids.forEach((kid, i) => {
+      const last = i === kids.length - 1;
+      rows.push({ left: `${prefix}${last ? "└── " : "├── "}${kid.target ? kid.label : c.bold(kid.label)}`, target: kid.target });
+      walk(kid, prefix + (last ? "    " : "│   "));
+    });
+  };
+  walk(top, "");
+  const width = Math.max(0, ...rows.map((r) => visible(r.left).length));
+  for (const r of rows) {
+    const pad = " ".repeat(width - visible(r.left).length);
+    console.log(r.target ? `${r.left}${pad}  ${details(r.target).join("  ")}` : r.left);
+  }
+}
 
 export function registerTree(program: Command): void {
   const tree = program
@@ -76,6 +112,7 @@ Config
     .description("Show every target and where it syncs")
     .argument("[targets...]", "Limit to these targets (a prefix selects a subtree)")
     .option("-c, --config <path>", CONFIG_OPTION)
+    .option("--check-files", "Also warn about env files that don't exist yet (what a push would skip)")
     .option("--offline", "Don't ask the hub what you have access to")
     .option("--json", "Machine-readable output")
     .action(async (names: string[], opts) => {
@@ -83,9 +120,9 @@ Config
       if (!loaded) throw new Error("No envvault.json or envvault.toml here or in a parent directory.");
       const targets = filterTargets(loaded.targets, names);
 
-      // Conflicts anywhere in the config are errors (the exit code says so); a missing file is only a warning,
-      // because a push skips that target.
-      const checked = validateTargets(loaded.allTargets, { push: true });
+      // Conflicts anywhere in the config are errors (the exit code says so). Missing files are a push concern, so
+      // they are reported only when asked for with --check-files.
+      const checked = validateTargets(loaded.allTargets, { push: Boolean(opts.checkFiles) });
       const shown = new Set(targets.map((t) => t.name));
       const errors = checked.errors;
       const warnings = checked.warnings.filter((w) => w.targets.every((n) => shown.has(n)));
@@ -116,15 +153,13 @@ Config
         });
       }
       info(`${c.dim("Config")} ${rel(loaded.treeFile.path)}`);
-      printTable(
-        known
-          ? ["TARGET", "PROJECT/ENV", "WORKSPACE", "FILE", "SOURCE", "ACCESS"]
-          : ["TARGET", "PROJECT/ENV", "WORKSPACE", "FILE", "SOURCE"],
-        targets.map((t) => [
-          t.name, `${t.project}/${t.env}`, t.tenant ?? "", rel(t.file), `(${rel(t.source.file)})`,
-          ...(known ? [describe(t)] : []),
-        ]),
-      );
+      printTargetTree(targets, (t) => [
+        `${t.project}/${t.env}`,
+        rel(t.file),
+        ...(t.tenant ? [c.dim(`workspace ${t.tenant}`)] : []),
+        c.dim(`(${rel(t.source.file)})`),
+        ...(known ? [describe(t)] : []),
+      ]);
       for (const e of errors) console.error(`${c.red("error:")} ${e.message}`);
       for (const w of warnings) warn(w.message);
       if (!opts.offline && !known) hint("Log in to see your access to each target.");

@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.5.0
+
+### Changed
+
+- **`tree list` prints a tree** instead of a table: a target's name is its key path, so `web/api` sits under `web`,
+  with each target's project/env, file, workspace, source config and (when logged in) your access. Use `--json`
+  for scripts; the old tab-separated output is gone.
+- **`tree list` no longer warns about missing env files** by default, so a fresh checkout isn't a wall of warnings.
+  `tree list --check-files` shows what a push would skip. `tree push` still skips them with a warning.
+- **An included project with a single `env = "dev"`** is now named `<project>/<env>` (`web/dev`), like the
+  `[env.*]` form, where 0.4.0 named it `web`. A prefix (`web`) still selects it.
+- Having `env = "dev"` and `[env.<name>]` tables in one file now gives an envvault error instead of the TOML
+  parser's "redefine table" message.
+
 ## 0.4.0
 
 ### Added
