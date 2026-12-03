@@ -14,7 +14,7 @@ import { forgetDeviceKey, persistSession } from "../keystore.js";
 import { prepareRemote, probeAndTrust } from "./remote.js";
 import { hasRemote, hubListTenants, hubLogin, hubRecover, hubSignup } from "../remote.js";
 import { promptLine, promptPassword } from "../cli/prompt.js";
-import { c, hint, info, printJson, success } from "../ui.js";
+import { c, hint, info, printJson, success, warn } from "../ui.js";
 import { DEFAULT_ENV_NAME } from "@envvault/shared";
 
 function reportStorage(mode: "keychain" | "password"): void {
@@ -40,6 +40,9 @@ async function readPassword(label: string, opts: { confirm?: boolean; what: stri
   if (!password) throw new Error("Password cannot be empty.");
   return password;
 }
+
+/** ENVVAULT_TOKEN beats the saved session, so logging out (or reading whoami) can look wrong while it is set. */
+const tokenInEnv = (): boolean => Boolean(process.env.ENVVAULT_TOKEN?.trim());
 
 export function registerAuth(program: Command): void {
   program
@@ -133,6 +136,7 @@ export function registerAuth(program: Command): void {
       }
       clearSession();
       success("Logged out.");
+      if (tokenInEnv()) warn("ENVVAULT_TOKEN is still set in this shell, so commands keep acting as that service token. Run: unset ENVVAULT_TOKEN");
     });
 
   program
@@ -142,6 +146,7 @@ export function registerAuth(program: Command): void {
     .action(async (opts) => {
       const config = loadConfig();
       const session = requireSession(config);
+      if (tokenInEnv()) warn("Using ENVVAULT_TOKEN from the environment (a service token), not a saved login.");
       const tenants = await hubListTenants(config);
       const active = tenants.find((t) => t.id === session.activeTenantId);
       const ctx = resolveContext({}, config);
