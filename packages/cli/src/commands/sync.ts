@@ -18,6 +18,7 @@ import { resolveTenantArg, writeSecretFile } from "../cli/helpers.js";
 import { loadTreeTargets } from "../context.js";
 import { selectMany } from "../cli/select.js";
 import { filterTargets, type TreeTarget } from "../tree.js";
+import { assertValidTargets } from "../tree-validate.js";
 import { c, hint, info, messageOf, plural, rel, success, warn } from "../ui.js";
 
 /**
@@ -203,9 +204,11 @@ export async function syncTree(
       "No envvault.json or envvault.toml here or in a parent directory. Create one with `envvault tree init`.",
     );
   }
+  // A conflicting config is an error before anything else happens, whichever targets were asked for.
+  assertValidTargets(loaded.allTargets);
   let targets = filterTargets(loaded.targets, names);
   const base = loadConfig();
-  const config = loaded.treeFile.config.remote ? { ...base, remote: loaded.treeFile.config.remote } : base;
+  const config = loaded.remote ? { ...base, remote: loaded.remote } : base;
   const loggedIn = (() => {
     try {
       requireSession(config);
@@ -240,6 +243,10 @@ export async function syncTree(
   const syncOne = async (t: TreeTarget) => {
     const label = `${c.bold(t.name)} ${c.dim(`(${t.project}/${t.env})`)}`;
     try {
+      // A file that is not there yet is a warning, not a failure: the push skips it and carries on.
+      if (direction === "push" && !existsSync(t.file)) {
+        return skip(label, `${rel(t.file)} does not exist, nothing to push`);
+      }
       if (opts.dryRun) {
         const missing = direction === "push" && access.get(t) === null;
         if (missing && (opts.create || t.create)) {
@@ -334,7 +341,9 @@ async function pickTargets(
 export function wantsWholeTree(narrowed: boolean, all: boolean): boolean {
   if (narrowed) return false;
   const loaded = loadTreeTargets();
-  if (!loaded?.treeFile.config.tree) return false;
+  const config = loaded?.treeFile.config;
+  // Only configs that name several targets (a tree, a project's environments, or includes) sync as a whole.
+  if (!loaded || !(config?.tree || config?.envs || config?.include || loaded.rootFile)) return false;
   if (all) return true;
   return loaded.targets.length > 1 && resolve(process.cwd()) === loaded.treeFile.dir;
 }

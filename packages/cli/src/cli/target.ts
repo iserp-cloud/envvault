@@ -22,11 +22,14 @@ export type ResolvedTarget = {
   tenantId: string;
 };
 
-/** Work out which project/environment/workspace a command acts on, and that you're logged in. */
-export async function resolveTarget(flags: TargetFlags): Promise<ResolvedTarget> {
+/**
+ * Work out which project/environment/workspace a command acts on, and that you're logged in.
+ * `strict` (pull / push) also stops on a config that can't be read or whose targets conflict.
+ */
+export async function resolveTarget(flags: TargetFlags, opts: { strict?: boolean } = {}): Promise<ResolvedTarget> {
   const config = loadConfig();
   requireSession(config);
-  const ctx = resolveContext(flags, config);
+  const ctx = resolveContext(flags, config, process.cwd(), opts);
   const project = requireProject(ctx);
   const tenantId = await resolveTenantArg(config, ctx.tenant);
   return { config, ctx, project, env: ctx.env, tenantId };

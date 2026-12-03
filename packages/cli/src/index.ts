@@ -36,6 +36,9 @@ ${c.bold("Config")}
   and files. The CLI finds the nearest one in this or a parent directory, so inside such a
   directory plain \`envvault pull\` / \`envvault push\` need no flags, and from the folder that
   holds it they sync every target. Flags always win.
+  For a monorepo, a root config can \`include\` project folders that each carry their own small config
+  with one [env.<name>] table per environment (\`envvault tree init --monorepo\` writes a starter).
+  Two targets that would use the same file or the same hub environment are an error, never a guess.
 
 ${c.bold("Hub")}
   The CLI talks to whichever hub you point it at: \`envvault remote set <url>\` saves one,
