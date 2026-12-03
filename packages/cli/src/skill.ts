@@ -36,7 +36,30 @@ A directory can have an \`envvault.toml\` (or \`envvault.json\`) naming the proj
 finds the nearest one in the current or a parent directory, so plain \`envvault pull\` / \`push\` need no flags there.
 Otherwise pass \`-p <project> -e <environment>\` (the environment defaults to \`default\`) and \`-f <file>\`.
 \`-t <workspace>\` picks a workspace. From the folder holding the config, \`envvault pull\` / \`push\` sync every target;
-\`envvault tree list --json\` shows them.
+\`envvault tree list --json\` shows them (with each target's source config, plus \`errors\` and \`warnings\`).
+
+A monorepo can split its config: a root \`envvault.toml\` holds shared settings and \`include = ["backend/cli", "module/*"]\`
+(directories, globs allowed, one level deep), and each included folder has its own \`envvault.toml\`:
+
+\`\`\`toml
+project = "backend-cli"
+
+[env.admin]
+file = ".env.admin"      # relative to this file
+
+[env.dev]
+file = ".env.dev"
+\`\`\`
+
+Targets are named \`<project>/<env>\` (\`backend-cli/dev\`), and \`envvault tree pull backend-cli\` selects all of a project's
+environments. Inside a project folder the root's workspace and defaults apply and tree commands cover that project only;
+with several environments there, plain \`envvault pull\` / \`push\` need \`-e <environment>\` from a subfolder (from the
+project folder itself they sync every environment, like a root does). Settings come from the root, then the project file,
+then the \`[env.*]\` table, nearest first. The root may also set \`requires = ">=0.4.0"\`.
+
+Two targets that use the same file, or the same workspace/project/environment, or the same name, make every
+command stop with an error that names both config files and keys: fix the config (remove one definition), never work
+around it. A target whose file does not exist is skipped by a tree push, with a warning.
 
 ## Writing a correct .env
 
@@ -114,6 +137,7 @@ Environment variables are managed with the \`envvault\` CLI. Run \`envvault skil
 - Groups in a \`.env\` are \`# @group name\` lines; push and pull handle them without a flag.
   Keep secrets out of groups that a ConfigMap link writes.
 - Do not log in, create projects, or change access without being asked.
+- A config conflict (two targets on the same file or environment) is an error to fix in the config, not to bypass.
 <!-- envvault:end -->
 `;
 

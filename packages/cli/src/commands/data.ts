@@ -61,7 +61,7 @@ export function registerData(program: Command): void {
       noTreeJson(opts);
       return syncTree("pull", [], { tenant: opts.tenant, workspace: opts.workspace, skipDenied: opts.skipDenied, groups: opts.groups });
     }
-    const t = await resolveTarget({ ...opts, project: opts.project ?? projectArg });
+    const t = await resolveTarget({ ...opts, project: opts.project ?? projectArg }, { strict: true });
     const ctx = { ...t.ctx, merge: opts.merge ?? t.ctx.merge };
     await orSkip(opts.skipDenied, `${t.project}/${t.env}`, async () => {
       const { keys } = await pullTarget(t.config, {
@@ -90,7 +90,7 @@ export function registerData(program: Command): void {
       noTreeJson(opts);
       return syncTree("push", [], { tenant: opts.tenant, workspace: opts.workspace, skipDenied: opts.skipDenied, groups: opts.groups, create: opts.create });
     }
-    const t = await resolveTarget({ ...opts, project: opts.project ?? projectArg });
+    const t = await resolveTarget({ ...opts, project: opts.project ?? projectArg }, { strict: true });
     if (!existsSync(t.ctx.file)) throw new Error(`File not found: ${rel(t.ctx.file)}`);
     if (!Object.keys(parseEnv(readFileSync(t.ctx.file, "utf8"))).length) {
       const ok = await confirmAction(

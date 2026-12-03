@@ -108,10 +108,13 @@ Equivalent JSON uses `"tree": { "web": { "path": "apps/web", "children": { … }
 | Key | Where | Description |
 |---|---|---|
 | `remote` | root | Hub URL (overrides global/project config) |
+| `requires` | root | Minimum CLI version, a semver range such as `">=0.4.0"` (see [Version guard](#version-guard)) |
+| `include` | root | Directories (globs allowed) that hold their own config (see [Splitting a config](#splitting-a-config-include)) |
 | `workspace` (or `tenant`), `project`, `env`, `file`, `merge`, `create` | root or any node | Inherited by children. `file` defaults to `.env`; `project` defaults to the node key; `merge` applies to pull; `create` applies to push |
 | `path` | node | Directory, relative to the parent node |
 | `sync = false` | node | Grouping directory only; children still sync |
 | `children` | node | Nested nodes |
+| `[env.<name>]` | project config | One environment of the project (see [Splitting a config](#splitting-a-config-include)) |
 
 ### Creating what's missing
 
@@ -125,10 +128,62 @@ Run in a terminal without `--create`, a plain `envvault push` to something that 
 
 With no `tree` section, the root settings describe one target. `envvault whoami` shows which config file and target are in effect.
 
+### Splitting a config: `include`
+
+For a monorepo, keep shared settings in one **root** config and let each project own a small config next to its code. It is opt-in: a config without `include` works exactly as before.
+
+```toml
+# envvault.toml (the root)
+workspace = 'iserp-v2'
+create = true
+env = 'dev'                              # default env for included projects that name none
+requires = '>=0.4.0'                     # minimum CLI version
+include = ['backend/cli', 'module/*']    # directories, relative to this file; * and ** allowed
+```
+
+```toml
+# backend/cli/envvault.toml (a project config)
+project = 'backend-cli'
+
+[env.admin]
+file = '.env.admin'      # relative to this file's directory
+
+[env.dev]
+file = '.env.dev'
+```
+
+- **One target per environment.** Each `[env.<name>]` table is a target named `<project>/<name>` (`backend-cli/admin`), so `envvault tree pull backend-cli` selects all of a project's environments. The table key is the environment name unless the table sets `env = '...'`. A table accepts `file`, `merge`, `create`, `sync`, and may override `project` / `workspace`.
+- **Other shapes.** A project config may instead set a single top-level `env` (one target, named after the project; its `file` defaults to `.env`) or use ordinary `[tree.*]` nodes rooted at its own directory. `env` as a string and as a table in one file is an error, and so are `[env.*]` tables together with `[tree.*]` or a top-level `file`.
+- **Which directories.** Entries are directories inside the root's folder. An explicit entry with no config file is an error, and so is a glob that matches no directory that has one (no silent skips); directories a glob matches that have no config are ignored. Wildcards skip `node_modules` and hidden directories. A root may also keep its own `[tree.*]` nodes.
+- **One level deep.** An included file can't have `include`, and `remote` and `requires` can only be set in the root.
+- **Settings inherit** root → project file → `[env.*]` table: `workspace`, `project`, `env`, `create` and `merge` (and `sync`, which skips a project or one environment) come from the nearest one, per key, with no deep merge. The root's `file` is not inherited; each environment names its own.
+- **Targets are never merged or overridden.** The same name, file or (workspace, project, environment) in two places is an error (see below).
+- **Inside a project folder** the CLI keeps walking up to find the root that includes it and applies the root's `remote` and settings. `tree list|pull|push` there cover that project only, and plain `pull` / `push` follow the rule above: from the project's own folder they sync all its environments, from a subfolder or with `-e` / `-f` they act on one. With several environments in a directory, a command that needs one (`get`, `set`, a narrowed `pull`) needs `-e <environment>`, which also picks that environment's file. A project that no root includes is a standalone config; if two roots include it, that is an error.
+- `envvault tree init --monorepo` writes a root with `include` and one sample project (`services/api`). `envvault.json` works the same way, with `"include": [...]` and `"env": { "dev": { "file": ".env.dev" } }`.
+
+### Config checks
+
+Every command that loads a config (`tree list|pull|push`, and plain `pull` / `push`) checks the resolved targets and stops with exit code 1 on:
+
+- two targets using the **same file**,
+- two targets on the **same (workspace, project, environment)**, because a push would overwrite one with the other,
+- two targets with the **same name** (what two included files can produce).
+
+Each error lists the targets, the config file and key each came from, and a fix. Nothing is changed before the check passes. Workspaces are compared as written: a target with `workspace = 'a'` and one with none (your active workspace) are not known to collide, so they are not reported. File names are never checked against a convention; mappings are explicit.
+
+A target whose file doesn't exist yet is only a **warning**: `tree push` skips it with a message and carries on (a single `envvault push` still fails with `File not found`). `tree list` shows each target's source config, and `--json` adds `source` (`{ file, key }`) to every target, plus `errors` and `warnings` lists (each with `code`, `message`, `targets` and `sources`).
+
+### Version guard
+
+`requires` (root only) is a semver range (`>=0.4.0`, `^0.4.0`, `0.4.x`, `>=0.4.0 <1.0.0`, `a || b`). A CLI that doesn't satisfy it stops with the required version, the installed version and `npm i -g @iserp/envvault`, in every command run under that config.
+
+CLI versions before 0.4.0 ignore keys they don't know, so they can't read `requires` or `include`. A project config with `[env.*]` tables fails loudly on them (`"env" must be a non-empty string`), but a root with `include` is read as if the line weren't there: it reports a missing project, or, if the root names one, syncs only the root's own file. Upgrade everyone before adding `include` to a shared repo.
+
 ### `tree`
 
 ```bash
 envvault tree init [--format toml|json]    # write an example config
+envvault tree init --monorepo              # a root with include, plus one sample project config
 envvault tree list [targets...]            # what each target maps to
 envvault tree pull [targets...] [-n]       # hub → files (creates directories)
 envvault tree push [targets...] [-n]       # files → hub
