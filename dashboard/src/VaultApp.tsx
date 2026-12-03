@@ -1,18 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Boxes,
-  ChevronsUpDown,
   Copy,
-  ShieldCheck,
   Ellipsis,
-  Eye,
-  EyeOff,
-  Folder,
   History,
   FolderOpen,
-  KeyRound,
-  Lock,
-  LogOut,
   Menu,
   Plus,
   Settings,
@@ -44,10 +36,17 @@ import {
   type TenantMember,
   type TenantMeta,
 } from "@/api";
-import { cleanLabels, describeAccess, groupCounts, hasCap, knownGroups, validateGroupName } from "@envvault/shared";
+import { cleanLabels, describeAccess, hasCap, validateGroupName } from "@envvault/shared";
+import { useEnvEditor } from "@/hooks/useEnvEditor";
+import { ChangeSummary } from "@/components/keys/ChangeSummary";
+import { ImportPanel } from "@/components/keys/ImportPanel";
+import { KeyTable } from "@/components/keys/KeyTable";
+import { KeyToolbar, type StatusFilter } from "@/components/keys/KeyToolbar";
+import { CommandPalette } from "@/components/palette/CommandPalette";
+import { Sidebar } from "@/components/sidebar/Sidebar";
+import { useProjectEnvironments } from "@/hooks/useProjectEnvironments";
 import { GroupRegistry } from "@/components/GroupRegistry";
 import { AdminPage } from "@/components/AdminPage";
-import { Fingerprint } from "@/components/Fingerprint";
 import { RecoveryKeyPanel } from "@/components/RecoveryKeyPanel";
 import { Logo } from "@/components/Logo";
 import { EnvHistory } from "@/components/EnvHistory";
@@ -57,7 +56,6 @@ import { InvitesBanner } from "@/components/InvitesBanner";
 import { PasswordDialog } from "@/components/PasswordDialog";
 import { RecoveryKeyDialog } from "@/components/RecoveryKeyDialog";
 import { ProjectVisibility } from "@/components/ProjectVisibility";
-import { ThemeToggle } from "@/components/ThemeToggle";
 import { TenantSettings } from "@/components/TenantSettings";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -74,25 +72,16 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { isUnauthorized } from "@/lib/auth-errors";
 import { useLivePolling } from "@/lib/live";
 import { formatRoute, parseRoute, type AppPage, type ProjectPane } from "@/lib/route";
-import { formatDate, rowsToEnv, rowsToGroups, toRows, type EnvRow } from "@/lib/env-rows";
+import { formatDate, rowsToEnv, rowsToGroups, type EnvRow } from "@/lib/env-rows";
 import {
   detectAndParseImport,
   serializeEnvExport,
@@ -110,9 +99,6 @@ type Props = {
   onAuthFailure: () => void;
 };
 
-/** Browsers that can mask a plain text field with CSS: used instead of a password field (see the value cells). */
-const MASK_WITH_CSS = typeof CSS !== "undefined" && CSS.supports("-webkit-text-security", "disc");
-
 /** Keep the previous value (so React skips the re-render and dependent effects) when equal. */
 function unchanged<T>(prev: T, next: T): T {
   return JSON.stringify(prev) === JSON.stringify(next) ? prev : next;
@@ -126,6 +112,7 @@ export function VaultApp({ session, onLock, onSignOut, onSessionUpdate, onAuthFa
   const [projectPane, setProjectPane] = useState<ProjectPane>(start.pane);
   // The panel is reset when a different environment is opened, not when the same one reloads (a refresh keeps
   // the panel the URL named).
+  const loadSeq = useRef(0);
   const loadedEnvKey = useRef<string | null>(start.project && start.env ? `${start.project}\0${start.env}` : null);
   const [tenants, setTenants] = useState<TenantMeta[]>([]);
   const [invites, setInvites] = useState<TenantInvite[]>([]);
@@ -137,16 +124,16 @@ export function VaultApp({ session, onLock, onSignOut, onSessionUpdate, onAuthFa
   const [accessLevel, setAccessLevel] = useState<"read" | "write" | "manage">("read");
   const [accessCaps, setAccessCaps] = useState("");
   const [projectCanManage, setProjectCanManage] = useState(false);
-  const [rows, setRows] = useState<EnvRow[]>([]);
-  const [baseline, setBaseline] = useState("");
-  const [baselineGroups, setBaselineGroups] = useState("{}");
-  const [labels, setLabels] = useState<string[]>([]);
+  const editor = useEnvEditor();
+  const { rows, labels, savedEnv, dirty, groupChoices, groupsInUse, groupTabs } = editor;
   /** Which group the key list shows: "" for all of them. */
   const [groupFilter, setGroupFilter] = useState("");
-  const [baselineLabels, setBaselineLabels] = useState("[]");
   const [groupsOpen, setGroupsOpen] = useState(false);
+  const [keySearch, setKeySearch] = useState("");
+  /** The row just added with Add key, which the table scrolls to. */
+  const [focusId, setFocusId] = useState<string | null>(null);
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [updatedAt, setUpdatedAt] = useState<string | null>(null);
-  const [newName, setNewName] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -168,44 +155,13 @@ export function VaultApp({ session, onLock, onSignOut, onSessionUpdate, onAuthFa
   const projectsJson = useRef("");
   const skipEnvReload = useRef(false);
   const selectedRef = useRef<string | null>(null);
+  /** An environment chosen in the sidebar for a project that is still loading its environments. */
+  const wantedEnv = useRef<{ project: string; env: string } | null>(null);
+  const projectEnvs = useProjectEnvironments({ session, tenantId: session.activeTenantId, onAuthFailure });
   selectedRef.current = selected;
 
-  const savedEnv = useMemo<Record<string, string>>(() => {
-    try {
-      return baseline ? (JSON.parse(baseline) as Record<string, string>) : {};
-    } catch {
-      return {};
-    }
-  }, [baseline]);
-
-  const dirty = useMemo(
-    () =>
-      JSON.stringify(rowsToEnv(rows)) !== baseline ||
-      JSON.stringify(rowsToGroups(rows)) !== baselineGroups ||
-      JSON.stringify(cleanLabels(labels)) !== baselineLabels,
-    [rows, baseline, baselineGroups, labels, baselineLabels],
-  );
-  // Every group a key can be given: the registry plus the ones already in use.
-  const groupChoices = useMemo(() => knownGroups(labels, rowsToGroups(rows)), [labels, rows]);
-  const groupsInUse = useMemo(() => {
-    const vars = rowsToEnv(rows);
-    return Object.fromEntries(groupCounts(vars, rowsToGroups(rows)).filter((g) => g.group !== "default").map((g) => [g.group, g.keys]));
-  }, [rows]);
-  /** The group buttons above the key list: every group in use or registered, with how many keys each holds. */
-  const groupTabs = useMemo(() => {
-    const counts = new Map<string, number>([["default", 0]]);
-    for (const g of groupChoices) counts.set(g, 0);
-    for (const r of rows) {
-      const g = r.group.trim().toLowerCase() || "default";
-      counts.set(g, (counts.get(g) ?? 0) + 1);
-    }
-    return [...counts].map(([group, keys]) => ({ group, keys }));
-  }, [groupChoices, rows]);
   // a filter on a group that has gone (no keys, not registered) shows everything again
   const activeFilter = groupTabs.some((t) => t.group === groupFilter) ? groupFilter : "";
-  const visibleRows = activeFilter
-    ? rows.filter((r) => (r.group.trim().toLowerCase() || "default") === activeFilter)
-    : rows;
   const canWrite = accessLevel === "write" || accessLevel === "manage";
   const canShareEnv = hasCap(accessLevel, accessCaps, "share");
   const canRotateEnv = hasCap(accessLevel, accessCaps, "rotate");
@@ -219,26 +175,6 @@ export function VaultApp({ session, onLock, onSignOut, onSessionUpdate, onAuthFa
     isOrg && (activeTenant?.role === "owner" || activeTenant?.role === "admin");
   const canCreateProject =
     activeTenant?.role === "owner" || activeTenant?.role === "admin";
-
-  const detectedPreview = useMemo(() => {
-    if (!importText.trim()) return null;
-    try {
-      const result = detectAndParseImport(importText);
-      return {
-        format: result.format as ImportFormat,
-        count: Object.keys(result.env).length,
-        groups: result.hasGroups ? new Set(Object.values(result.groups)).size : 0,
-        error: null as string | null,
-      };
-    } catch (err) {
-      return {
-        format: null as ImportFormat | null,
-        count: 0,
-        groups: 0,
-        error: err instanceof Error ? err.message : "Invalid input",
-      };
-    }
-  }, [importText]);
 
   /** `notify`: this is a background poll, so announce invitations we haven't seen before. */
   async function refreshTenants(notify = false) {
@@ -294,8 +230,20 @@ export function VaultApp({ session, onLock, onSignOut, onSessionUpdate, onAuthFa
   }
 
   async function refreshEnvironments(projectName: string, prefer?: string) {
-    const list = await listEnvironments(session, projectName);
+    const token = projectEnvs.claim(projectName); // the sidebar need not fetch this list too
+    let list: EnvMeta[];
+    try {
+      list = await listEnvironments(session, projectName);
+    } catch (err) {
+      projectEnvs.release(projectName);
+      throw err;
+    }
+    projectEnvs.store(projectName, list, token);
+    // The user moved on to another project while this was loading: its list is not for the open one.
+    if (selectedRef.current !== projectName) return { list, selected: null };
     setEnvironments(list);
+    if (!prefer && wantedEnv.current?.project === projectName) prefer = wantedEnv.current.env;
+    wantedEnv.current = null;
     const meta = projects.find((p) => p.name === projectName);
     setProjectCanManage(Boolean(meta?.canManage));
     const next =
@@ -315,15 +263,14 @@ export function VaultApp({ session, onLock, onSignOut, onSessionUpdate, onAuthFa
     level: EnvMeta["level"],
     caps: string,
   ) {
+    const mine = ++loadSeq.current;
+    const superseded = () => mine !== loadSeq.current; // a newer load (or a clear) happened meanwhile
     setBusy(true);
     setError(null);
     try {
       const envData = await getEnv(session, projectName, envName, dek);
-      setRows(toRows(envData.env, envData.groups));
-      setBaseline(JSON.stringify(envData.env));
-      setBaselineGroups(JSON.stringify(rowsToGroups(toRows(envData.env, envData.groups))));
-      setLabels(envData.labels);
-      setBaselineLabels(JSON.stringify(cleanLabels(envData.labels)));
+      if (superseded()) return;
+      editor.load(envData.env, envData.groups, envData.labels);
       setGroupsOpen(false);
       setUpdatedAt(envData.updatedAt);
       setEnvDek(dek);
@@ -338,18 +285,20 @@ export function VaultApp({ session, onLock, onSignOut, onSessionUpdate, onAuthFa
       if (loadedEnvKey.current !== envKey) setProjectPane("env");
       loadedEnvKey.current = envKey;
       if (hasCap(level, caps, "share") || hasCap(level, caps, "rotate")) {
-        setAccessList(await listEnvironmentAccess(session, projectName, envName));
+        const access = await listEnvironmentAccess(session, projectName, envName);
+        if (!superseded()) setAccessList(access);
       } else {
         setAccessList([]);
       }
     } catch (err) {
+      if (superseded()) return;
       if (isUnauthorized(err)) {
         onAuthFailure();
         return;
       }
       setError(err instanceof Error ? err.message : "Failed to load environment");
     } finally {
-      setBusy(false);
+      if (!superseded()) setBusy(false);
     }
   }
 
@@ -373,6 +322,7 @@ export function VaultApp({ session, onLock, onSignOut, onSessionUpdate, onAuthFa
     const json = JSON.stringify(list);
     if (json === projectsJson.current) return;
     projectsJson.current = json;
+    projectEnvs.invalidate(); // another project may have gained or lost environments; the tree reloads what it shows
     const cur = selectedRef.current;
     const needsSelection = cur === null ? list.length > 0 : !list.some((p) => p.name === cur);
     // Same project still selected: refresh the list quietly, leave the editor alone.
@@ -425,8 +375,7 @@ export function VaultApp({ session, onLock, onSignOut, onSessionUpdate, onAuthFa
     } else {
       setEnvironments([]);
       setSelectedEnv(null);
-      setRows([]);
-      setBaseline("");
+      editor.clear();
       setUpdatedAt(null);
       setEnvDek(null);
       setProjectPane("env");
@@ -439,12 +388,20 @@ export function VaultApp({ session, onLock, onSignOut, onSessionUpdate, onAuthFa
       const meta = environments.find((e) => e.name === selectedEnv);
       if (meta?.envDek) {
         void loadEnv(selected, selectedEnv, meta.envDek, meta.level, meta.caps);
+      } else {
+        // an environment this project's list does not have: never leave the previous one's keys on screen
+        loadSeq.current++;
+        editor.clear();
+        setUpdatedAt(null);
+        setEnvDek(null);
+        setAccessLevel("read");
       }
     } else {
-      setRows([]);
-      setBaseline("");
+      loadSeq.current++;
+      editor.clear();
       setUpdatedAt(null);
       setEnvDek(null);
+      setAccessLevel("read");
       setProjectPane("env");
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -460,25 +417,70 @@ export function VaultApp({ session, onLock, onSignOut, onSessionUpdate, onAuthFa
     const next = { ...session, activeTenantId: tenantId };
     saveSession(next);
     onSessionUpdate(next);
+    setProjects([]); // the old workspace's projects must not be shown (or used to prune saved state) in the new one
     setSelected(null);
     setSelectedEnv(null);
     setPage("projects");
   }
 
-  async function onCreate() {
-    const name = newName.trim();
-    if (!name) return;
+  /** Create a project and open it. Errors go back to the New project dialog, which shows them. */
+  async function onCreate(name: string) {
     setBusy(true);
     setError(null);
     try {
       const { project } = await createProject(session, name);
-      setNewName("");
       await refreshProjects(project.name);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Create failed");
     } finally {
       setBusy(false);
     }
+  }
+
+  /** Open an environment from the sidebar tree, switching project first when it is another one. */
+  async function onOpenEnv(project: string, env: string) {
+    const here = selected === project && selectedEnv === env;
+    if (dirty && !here) {
+      const ok = await confirm({
+        title: "Discard your unsaved edits?",
+        description: `Opening ${project} / ${env} replaces the keys you are editing.`,
+        confirmLabel: "Discard edits",
+        destructive: true,
+      });
+      if (!ok) return;
+    }
+    if (wantedEnv.current?.project === project) {
+      // that project's list is still on its way (and `environments` is still another project's): just change the target
+      wantedEnv.current = { project, env };
+    } else if (selected !== project) {
+      // The project's environments load next; the effect picks `env` from them (see wantedEnv).
+      wantedEnv.current = { project, env };
+      setSelected(project);
+      setSelectedEnv(null);
+    } else if (environments.some((e) => e.name === env)) {
+      setSelectedEnv(env);
+    } else {
+      // The tree knows an environment this editor has not loaded yet (created elsewhere): load the list first,
+      // so the table never shows another environment's keys under this name.
+      void refreshEnvironments(project, env).catch((err) => {
+        if (isUnauthorized(err)) onAuthFailure();
+        else setError(err instanceof Error ? err.message : "Failed to load environments");
+      });
+    }
+    setPage("projects");
+    setProjectPane("env");
+    setSidebarOpen(false);
+  }
+
+  async function onResetTrustedKeys() {
+    const ok = await confirm({
+      title: "Reset trusted keys?",
+      description:
+        "Every remembered public key for this server is forgotten. You'll be asked to verify fingerprints again the next time you share.",
+      confirmLabel: "Reset keys",
+      destructive: true,
+    });
+    if (!ok) return;
+    resetKeyPins();
+    setStatus("Trusted keys reset");
   }
 
   async function onCreateEnvironment() {
@@ -510,11 +512,7 @@ export function VaultApp({ session, onLock, onSignOut, onSessionUpdate, onAuthFa
       if (bad) throw new Error(bad);
       const saved = await saveEnv(session, selected, selectedEnv, env, { groups, labels }, envDek, updatedAt, pendingNote ?? undefined);
       setPendingNote(null);
-      setRows(toRows(saved.env, saved.groups));
-      setBaseline(JSON.stringify(saved.env));
-      setBaselineGroups(JSON.stringify(saved.groups));
-      setLabels(saved.labels);
-      setBaselineLabels(JSON.stringify(saved.labels));
+      editor.markSaved(saved);
       setUpdatedAt(saved.updatedAt);
       setStatus("Saved");
       await refreshProjects(selected);
@@ -537,8 +535,7 @@ export function VaultApp({ session, onLock, onSignOut, onSessionUpdate, onAuthFa
       });
       if (!ok) return;
     }
-    setRows(toRows(env, grouping.groups));
-    setLabels(grouping.labels);
+    editor.loadDraft(env, grouping.groups, grouping.labels);
     setPendingNote(`Restored from v${version}`);
     setProjectPane("env");
     setStatus(null);
@@ -581,6 +578,7 @@ export function VaultApp({ session, onLock, onSignOut, onSessionUpdate, onAuthFa
     setError(null);
     try {
       await deleteProject(session, selected);
+      projectEnvs.invalidate(selected);
       setSelected(null);
       setSelectedEnv(null);
       await refreshProjects();
@@ -594,22 +592,22 @@ export function VaultApp({ session, onLock, onSignOut, onSessionUpdate, onAuthFa
 
   function updateRow(id: string, patch: Partial<EnvRow>) {
     if (!canWrite && ("key" in patch || "value" in patch || "group" in patch)) return;
-    setRows((prev) => prev.map((r) => (r.id === id ? { ...r, ...patch } : r)));
+    editor.updateRow(id, patch);
     setStatus(null);
   }
 
   function addRow() {
     if (!canWrite) return;
-    setRows((prev) => [
-      ...prev,
-      { id: `new-${Date.now()}`, key: "", value: "", revealed: true, group: activeFilter === "default" ? "" : activeFilter },
-    ]);
+    // A search or change filter could hide the empty row, so show everything before adding it.
+    setKeySearch("");
+    setStatusFilter("all");
+    setFocusId(editor.addRow(activeFilter === "default" ? "" : activeFilter));
     setStatus(null);
   }
 
   function removeRow(id: string) {
     if (!canWrite) return;
-    setRows((prev) => prev.filter((r) => r.id !== id));
+    editor.removeRow(id);
     setStatus(null);
   }
 
@@ -627,13 +625,20 @@ export function VaultApp({ session, onLock, onSignOut, onSessionUpdate, onAuthFa
       const groups = { ...before };
       if (found.hasGroups) for (const key of Object.keys(env)) delete groups[key];
       Object.assign(groups, found.groups);
-      setRows(toRows(next, groups));
+      const saved = editor.savedEnv;
+      const hasSaved = (k: string) => Object.prototype.hasOwnProperty.call(saved, k);
+      const fresh = Object.keys(env).filter((k) => !hasSaved(k)).length;
+      const changed = Object.keys(env).filter((k) => hasSaved(k) && saved[k] !== env[k]).length;
+      editor.applyEnv(next, groups);
+      setStatusFilter("all");
+      setKeySearch("");
       // names from the text join the environment's list
       const added = Object.values(found.groups).filter((g) => !labels.includes(g));
-      if (added.length) setLabels(cleanLabels([...labels, ...added]));
+      if (added.length) editor.setLabels(cleanLabels([...labels, ...added]));
       const grouped = new Set(Object.values(found.groups)).size;
       setStatus(
-        `Imported ${Object.keys(env).length} key(s) from ${format === "json" ? "JSON" : ".env"} (${mode})` +
+        `Imported ${Object.keys(env).length} ${Object.keys(env).length === 1 ? "key" : "keys"} from ${format === "json" ? "JSON" : ".env"} (${mode})` +
+          `: ${[fresh && `${fresh} new`, changed && `${changed} changed`].filter(Boolean).join(", ") || "no changes"}` +
           (grouped ? `, ${grouped} group${grouped === 1 ? "" : "s"}` : ""),
       );
       setImportOpen(false);
@@ -666,230 +671,54 @@ export function VaultApp({ session, onLock, onSignOut, onSessionUpdate, onAuthFa
         />
       )}
 
-      <aside
-        className={cn(
-          "fixed inset-y-0 left-0 z-50 flex w-72 flex-col border-r bg-sidebar transition-transform md:static md:w-64 md:translate-x-0",
-          sidebarOpen ? "translate-x-0" : "-translate-x-full",
-        )}
-      >
-        <div className="flex h-14 shrink-0 items-center gap-2.5 px-4">
-          <button
-            type="button"
-            className="flex items-center gap-2.5"
-            onClick={() => {
-              setPage("projects");
-              setProjectPane("env");
-              setSidebarOpen(false);
-            }}
-          >
-            <Logo className="size-7" />
-            <span className="text-[15px] font-semibold tracking-tight">EnvVault</span>
-          </button>
-          <div className="ml-auto">
-            <ThemeToggle />
-          </div>
-        </div>
-
-        <div className="px-3 pb-3">
-          <Select value={session.activeTenantId} onValueChange={(v) => void onSwitchTenant(v)}>
-            <SelectTrigger className="h-9 w-full bg-card">
-              <SelectValue placeholder="Vault" />
-            </SelectTrigger>
-            <SelectContent>
-              {tenants.map((t) => (
-                <SelectItem key={t.id} value={t.id}>
-                  {t.kind === "personal" ? "Personal" : t.slug || t.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-
-        <nav className="space-y-0.5 px-3">
-          {(
-            [
-              ["projects", "Projects", Folder],
-              ["settings", "Settings", Settings],
-              ...(session.role === "admin" ? [["admin", "Administration", ShieldCheck] as const] : []),
-            ] as const
-          ).map(([id, label, Icon]) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() => {
-                setPage(id);
-                if (id === "settings") void refreshMembers();
-                else setSidebarOpen(false);
-              }}
-              className={cn(
-                "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm font-medium transition-colors",
-                page === id
-                  ? "bg-accent text-accent-foreground"
-                  : "text-muted-foreground hover:bg-muted hover:text-foreground",
-              )}
-            >
-              <Icon className="size-4" />
-              {label}
-            </button>
-          ))}
-        </nav>
-
-        <div className="mt-4 flex min-h-0 flex-1 flex-col">
-          {page === "projects" && (
-            <>
-              <div className="flex items-center justify-between px-5 pb-2">
-                <h2 className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                  Projects
-                </h2>
-                <span className="text-[11px] tabular-nums text-muted-foreground">
-                  {projects.length}
-                </span>
-              </div>
-
-              {canCreateProject && (
-                <div className="flex gap-1.5 px-3 pb-2">
-                  <Input
-                    value={newName}
-                    onChange={(e) => setNewName(e.target.value)}
-                    placeholder="New project"
-                    className="h-8 text-[13px]"
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") void onCreate();
-                    }}
-                  />
-                  <Button
-                    size="icon"
-                    variant="outline"
-                    className="size-8 shrink-0"
-                    tooltip="Create project"
-                    disabled={busy || !newName.trim()}
-                    onClick={() => void onCreate()}
-                  >
-                    <Plus />
-                  </Button>
-                </div>
-              )}
-
-              <div className="flex-1 overflow-y-auto px-3 pb-3">
-                {projects.length === 0 ? (
-                  <p className="px-2 py-3 text-[13px] text-muted-foreground">
-                    No projects yet. Create one or ask for access.
-                  </p>
-                ) : (
-                  <ul className="space-y-0.5">
-                    {projects.map((p) => (
-                      <li key={p.name}>
-                        <button
-                          type="button"
-                          className={cn(
-                            "group flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors",
-                            selected === p.name ? "bg-accent" : "hover:bg-muted",
-                          )}
-                          onClick={() => {
-                            // Re-clicking the open project must not clear the selected
-                            // environment: the load effects only re-run when `selected` changes.
-                            if (selected !== p.name) {
-                              setSelected(p.name);
-                              setSelectedEnv(null);
-                            }
-                            setProjectPane("env");
-                            setSidebarOpen(false);
-                          }}
-                        >
-                          <span
-                            className={cn(
-                              "grid size-7 shrink-0 place-items-center rounded-md text-xs font-semibold uppercase",
-                              selected === p.name
-                                ? "bg-primary text-primary-foreground"
-                                : "bg-secondary text-secondary-foreground",
-                            )}
-                          >
-                            {p.name.slice(0, 1)}
-                          </span>
-                          <span className="min-w-0 flex-1">
-                            <span
-                              className={cn(
-                                "block truncate text-[13px] font-medium",
-                                selected === p.name && "text-accent-foreground",
-                              )}
-                            >
-                              {p.name}
-                            </span>
-                            <span className="block truncate text-[11px] text-muted-foreground">
-                              {p.level} · {formatDate(p.updatedAt)}
-                            </span>
-                          </span>
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            </>
-          )}
-        </div>
-
-        <div className="shrink-0 border-t p-3">
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <button
-                type="button"
-                className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-muted"
-              >
-                <span className="grid size-8 place-items-center rounded-full bg-primary/15 text-xs font-semibold uppercase text-primary">
-                  {session.username.slice(0, 2)}
-                </span>
-                <span className="min-w-0 flex-1 truncate text-sm font-medium">
-                  {session.username}
-                </span>
-                <ChevronsUpDown className="size-4 text-muted-foreground" />
-              </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" side="top" className="w-56">
-              <DropdownMenuLabel>Account</DropdownMenuLabel>
-              <div className="px-2 pb-2">
-                <span className="block text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                  Key fingerprint
-                </span>
-                <Fingerprint session={session} />
-              </div>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem onClick={() => setPasswordOpen(true)}>
-                Change password
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => setRecoveryDialogOpen(true)}>
-                New recovery key
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                onClick={() => {
-                  void (async () => {
-                    const ok = await confirm({
-                      title: "Reset trusted keys?",
-                      description:
-                        "Every remembered public key for this server is forgotten. You'll be asked to verify fingerprints again the next time you share.",
-                      confirmLabel: "Reset keys",
-                      destructive: true,
-                    });
-                    if (!ok) return;
-                    resetKeyPins();
-                    setStatus("Trusted keys reset");
-                  })();
-                }}
-              >
-                Reset trusted keys
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={onLock}>
-                <Lock className="size-4" />
-                Lock
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={onSignOut}>
-                <LogOut className="size-4" />
-                Sign out
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
-      </aside>
+      <CommandPalette
+        projects={projects}
+        envs={projectEnvs.envs}
+        isAdmin={session.role === "admin"}
+        onOpen={projectEnvs.prefetch}
+        onOpenEnv={onOpenEnv}
+        onNavigate={(id) => {
+          setPage(id);
+          if (id === "settings") void refreshMembers();
+        }}
+      />
+      <Sidebar
+        key={session.activeTenantId}
+        session={session}
+        tenants={tenants}
+        page={page}
+        projects={projects}
+        envs={projectEnvs.envs}
+        envErrors={projectEnvs.errors}
+        envLoading={projectEnvs.loading}
+        selectedProject={selected}
+        selectedEnv={selectedEnv}
+        canCreateProject={canCreateProject}
+        busy={busy}
+        open={sidebarOpen}
+        onClose={() => setSidebarOpen(false)}
+        onOpenDrawer={() => setSidebarOpen(true)}
+        onHome={() => {
+          setPage("projects");
+          setProjectPane("env");
+          setSidebarOpen(false);
+        }}
+        onNavigate={(id) => {
+          setPage(id);
+          if (id === "settings") void refreshMembers();
+          else setSidebarOpen(false);
+        }}
+        onSwitchTenant={(id) => void onSwitchTenant(id)}
+        onNeedEnvs={projectEnvs.ensureLoaded}
+        onSearching={projectEnvs.prefetch}
+        onOpenEnv={onOpenEnv}
+        onCreateProject={onCreate}
+        onChangePassword={() => setPasswordOpen(true)}
+        onNewRecoveryKey={() => setRecoveryDialogOpen(true)}
+        onResetTrustedKeys={() => void onResetTrustedKeys()}
+        onLock={onLock}
+        onSignOut={onSignOut}
+      />
 
       <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
         <div className="flex h-14 shrink-0 items-center gap-3 border-b px-4 md:hidden">
@@ -984,10 +813,8 @@ export function VaultApp({ session, onLock, onSignOut, onSessionUpdate, onAuthFa
                     <div className="flex flex-wrap items-center gap-2">
                       <h2 className="truncate text-xl font-semibold tracking-tight">{selected}</h2>
                       <Badge variant="outline">{describeAccess(accessLevel, accessCaps)}</Badge>
-                      {dirty && projectPane === "env" && (
-                        <Badge variant="destructive">Unsaved changes</Badge>
-                      )}
-                      {status && !dirty && <Badge variant="success">{status}</Badge>}
+                      {projectPane === "env" && <ChangeSummary counts={editor.statuses.counts} dirty={dirty} />}
+                      {status && <Badge variant="success">{status}</Badge>}
                     </div>
                     <p className="mt-1 text-xs text-muted-foreground">
                       {updatedAt ? `Updated ${formatDate(updatedAt)}` : "—"}
@@ -1212,57 +1039,17 @@ export function VaultApp({ session, onLock, onSignOut, onSessionUpdate, onAuthFa
                   ) : (
                     <>
                       {canWrite && importOpen && (
-                        <div className="mb-4 space-y-3 rounded-xl border bg-card p-4 shadow-xs">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <p className="text-sm font-medium" title="Groups: `# @group name` lines in .env, or a nested object per group in JSON">Paste .env or JSON</p>
-                            {detectedPreview?.format && !detectedPreview.error ? (
-                              <Badge variant="success">
-                                Detected {detectedPreview.format === "json" ? "JSON" : ".env"} ·{" "}
-                                {detectedPreview.count} keys
-                                {detectedPreview.groups > 0 ? ` · ${detectedPreview.groups} group${detectedPreview.groups === 1 ? "" : "s"}` : ""}
-                              </Badge>
-                            ) : detectedPreview?.error ? (
-                              <Badge variant="destructive">{detectedPreview.error}</Badge>
-                            ) : (
-                              <span className="text-xs text-muted-foreground">
-                                Auto-detects format as you paste
-                              </span>
-                            )}
-                          </div>
-                          <Textarea
-                            value={importText}
-                            onChange={(e) => setImportText(e.target.value)}
-                            spellCheck={false}
-                            className="font-mono text-xs"
-                            rows={8}
-                          />
-                          {importHint && (
-                            <Alert variant="destructive">
-                              <AlertDescription>{importHint}</AlertDescription>
-                            </Alert>
-                          )}
-                          <div className="flex gap-2">
-                            <Button
-                              size="sm"
-                              disabled={!importText.trim()}
-                              onClick={() => applyImport("merge")}
-                            >
-                              Merge import
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              disabled={!importText.trim()}
-                              onClick={() => applyImport("replace")}
-                            >
-                              Replace all
-                            </Button>
-                          </div>
-                        </div>
+                        <ImportPanel
+                          text={importText}
+                          onText={setImportText}
+                          hint={importHint}
+                          onMerge={() => applyImport("merge")}
+                          onReplace={() => applyImport("replace")}
+                        />
                       )}
 
                       {groupsOpen && (
-                        <GroupRegistry labels={labels} inUse={groupsInUse} canWrite={canWrite} onChange={(next) => { setLabels(next); setStatus(null); }} />
+                        <GroupRegistry labels={labels} inUse={groupsInUse} canWrite={canWrite} onChange={(next) => { editor.setLabels(next); setStatus(null); }} />
                       )}
                       {groupTabs.length > 1 && (
                         <div className="mb-3 flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Show keys in a group">
@@ -1285,118 +1072,23 @@ export function VaultApp({ session, onLock, onSignOut, onSessionUpdate, onAuthFa
                           ))}
                         </div>
                       )}
-                      <div className="overflow-hidden rounded-xl border bg-card shadow-xs">
-                        <div className="hidden grid-cols-[minmax(8rem,1fr)_minmax(12rem,2fr)_7rem_auto] gap-2 border-b bg-muted/50 px-4 py-2.5 sm:grid text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                          <span>Key</span>
-                          <span>Value</span>
-                          <span title="Which Secret or ConfigMap a Kubernetes link puts this key in">Group</span>
-                          <span className="w-24 text-right">
-                            {activeFilter ? `${visibleRows.length} of ${rows.length}` : `${rows.length} total`}
-                          </span>
-                        </div>
-                        {rows.length === 0 ? (
-                          <div className="px-4 py-12 text-center">
-                            <div className="mx-auto grid size-10 place-items-center rounded-lg bg-muted text-muted-foreground">
-                              <KeyRound className="size-5" />
-                            </div>
-                            <p className="mt-3 text-sm font-medium">No keys yet</p>
-                            <p className="mt-1 text-sm text-muted-foreground">
-                              {canWrite
-                                ? "Add a key, or paste a .env file with Import."
-                                : "This environment has no keys."}
-                            </p>
-                          </div>
-                        ) : visibleRows.length === 0 ? (
-                          <p className="px-4 py-10 text-center text-sm text-muted-foreground">No keys in “{activeFilter}”.</p>
-                        ) : (
-                          visibleRows.map((row) => (
-                            <div
-                              key={row.id}
-                              className="group grid grid-cols-[1fr_auto] items-center gap-x-2 border-b px-3 py-1 transition-colors last:border-b-0 hover:bg-muted/40 sm:grid-cols-[minmax(8rem,1fr)_minmax(12rem,2fr)_7rem_auto] sm:gap-2"
-                            >
-                              <Input
-                                className="h-9 border-transparent bg-transparent font-mono text-[13px] font-medium shadow-none hover:border-input focus-visible:bg-card"
-                                value={row.key}
-                                onChange={(e) => updateRow(row.id, { key: e.target.value })}
-                                placeholder="KEY"
-                                spellCheck={false}
-                                readOnly={!canWrite}
-                              />
-                              <Input
-                                className={cn(
-                                  "h-9 border-transparent bg-transparent font-mono text-[13px] shadow-none hover:border-input focus-visible:bg-card",
-                                  !row.revealed && MASK_WITH_CSS && "[-webkit-text-security:disc]",
-                                )}
-                                // A masked value is not a password: a real password field turns on macOS secure input
-                                // (the lock in the menu bar) whenever it has focus, so mask with CSS where we can.
-                                type={row.revealed || MASK_WITH_CSS ? "text" : "password"}
-                                autoComplete="off"
-                                data-1p-ignore
-                                data-lpignore="true"
-                                value={row.value}
-                                onChange={(e) => updateRow(row.id, { value: e.target.value })}
-                                placeholder="value"
-                                spellCheck={false}
-                                readOnly={!canWrite}
-                              />
-                              <select
-                                className="col-span-2 h-9 rounded-md border border-transparent bg-transparent px-2 font-mono text-[12px] text-muted-foreground hover:border-input focus-visible:bg-card focus-visible:text-foreground disabled:opacity-70 sm:col-span-1"
-                                value={row.group || "default"}
-                                onChange={(e) => updateRow(row.id, { group: e.target.value === "default" ? "" : e.target.value })}
-                                aria-label={`Group of ${row.key || "this key"}`}
-                                disabled={!canWrite}
-                              >
-                                <option value="default">default</option>
-                                {groupChoices.map((g) => (
-                                  <option key={g} value={g}>
-                                    {g}
-                                  </option>
-                                ))}
-                              </select>
-                              <div className="col-start-2 row-span-2 row-start-1 flex justify-end gap-0.5 opacity-60 sm:col-auto sm:row-auto sm:w-24 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
-                                <Button
-                                  type="button"
-                                  variant="ghost"
-                                  size="icon"
-                                  className="size-8"
-                                  tooltip={row.revealed ? "Hide value" : "Reveal value"}
-                                  onClick={() =>
-                                    updateRow(row.id, { revealed: !row.revealed })
-                                  }
-                                >
-                                  {row.revealed ? <EyeOff /> : <Eye />}
-                                </Button>
-                                <Button
-                                  type="button"
-                                  variant="ghost"
-                                  size="icon"
-                                  className="size-8"
-                                  tooltip="Copy value"
-                                  onClick={() => {
-                                    void navigator.clipboard
-                                      ?.writeText(row.value)
-                                      .then(() => setStatus("Copied to clipboard"));
-                                  }}
-                                >
-                                  <Copy />
-                                </Button>
-                                {canWrite && (
-                                  <Button
-                                    type="button"
-                                    variant="ghost"
-                                    size="icon"
-                                    className="size-8 hover:text-destructive"
-                                    tooltip="Remove variable"
-                                    onClick={() => removeRow(row.id)}
-                                  >
-                                    <Trash2 />
-                                  </Button>
-                                )}
-                              </div>
-                            </div>
-                          ))
-                        )}
-                      </div>
+                      <KeyToolbar search={keySearch} onSearch={setKeySearch} status={statusFilter} onStatus={setStatusFilter} counts={editor.statuses.counts} />
+                      <KeyTable
+                        rows={rows}
+                        statuses={editor.statuses}
+                        group={activeFilter}
+                        search={keySearch}
+                        status={statusFilter}
+                        canWrite={canWrite}
+                        groupChoices={groupChoices}
+                        focusId={focusId}
+                        onFocused={() => setFocusId(null)}
+                        onChange={updateRow}
+                        onRemove={removeRow}
+                        onRevert={(id) => { editor.revert(id); setStatus(null); }}
+                        onRestore={(key) => { editor.restore(key); setStatus(null); }}
+                        onCopy={(value) => void navigator.clipboard?.writeText(value).then(() => setStatus("Copied to clipboard"))}
+                      />
                     </>
                   )}
                 </div>
