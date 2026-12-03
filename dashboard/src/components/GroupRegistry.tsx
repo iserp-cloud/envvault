@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { X } from "lucide-react";
 import { DEFAULT_GROUP, cleanLabels, validateGroupName } from "@envvault/shared";
 import { Badge } from "@/components/ui/badge";
@@ -24,6 +24,13 @@ export function GroupRegistry({
   onChange: (labels: string[]) => void;
 }) {
   const [draft, setDraft] = useState("");
+  const panel = useRef<HTMLDivElement>(null);
+  const field = useRef<HTMLInputElement>(null);
+  // Opening the panel while the key list is scrolled down brings it into view and puts the cursor in the field.
+  useEffect(() => {
+    panel.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    field.current?.focus({ preventScroll: true });
+  }, []);
   const [problem, setProblem] = useState<string | null>(null);
   const shown = cleanLabels([...labels, ...Object.keys(inUse)]);
 
@@ -39,7 +46,7 @@ export function GroupRegistry({
   }
 
   return (
-    <div className="mb-4 rounded-xl border bg-card p-4 shadow-xs">
+    <div ref={panel} className="mb-4 rounded-xl border bg-card p-4 shadow-xs">
       <p className="text-sm font-medium">Key groups</p>
       <p className="mt-0.5 text-xs text-muted-foreground">
         A Kubernetes link takes one group and writes it as a Secret or a ConfigMap. Keys with no group are in
@@ -73,6 +80,7 @@ export function GroupRegistry({
         <form noValidate onSubmit={add} className="mt-3 flex items-start gap-2">
           <div className="space-y-1">
             <Input
+              ref={field}
               className="h-8 w-56 font-mono text-[13px]"
               value={draft}
               onChange={(e) => {

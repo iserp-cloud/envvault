@@ -113,3 +113,6 @@ operator/config/install.local.yaml
 
 # The rule `secrets.*` above is for credential files; this is operator source code.
 !/operator/internal/controller/secrets.go
+
+# Brainstorming mockups
+.superpowers/

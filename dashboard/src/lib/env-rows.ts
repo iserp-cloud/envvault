@@ -1,7 +1,15 @@
-/** `group` is empty for the default group. */
-export type EnvRow = { id: string; key: string; value: string; revealed: boolean; group: string };
+/**
+ * `group` is empty for the default group. `savedKey` is the key this row had when it was loaded from (or saved to)
+ * the hub; it lets an edited key name be told apart from a new key.
+ */
+export type EnvRow = { id: string; key: string; value: string; revealed: boolean; group: string; savedKey?: string };
 
-export function toRows(env: Record<string, string>, groups: Record<string, string> = {}): EnvRow[] {
+/** `saved: true` marks the rows as exactly what the hub holds (after a load or a save); imports and drafts leave it off. */
+export function toRows(
+  env: Record<string, string>,
+  groups: Record<string, string> = {},
+  opts: { saved?: boolean } = {},
+): EnvRow[] {
   return Object.keys(env)
     .sort()
     .map((key, i) => ({
@@ -10,6 +18,7 @@ export function toRows(env: Record<string, string>, groups: Record<string, strin
       value: env[key] ?? "",
       revealed: false,
       group: groups[key] ?? "",
+      ...(opts.saved ? { savedKey: key } : {}),
     }));
 }
 
