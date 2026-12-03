@@ -182,7 +182,19 @@ function validateInclude(raw: unknown): string[] {
 }
 
 export function parseTreeConfig(text: string, format: "json" | "toml"): TreeConfig {
-  const raw: unknown = format === "json" ? JSON.parse(text) : parseToml(text);
+  let raw: unknown;
+  try {
+    raw = format === "json" ? JSON.parse(text) : parseToml(text);
+  } catch (err) {
+    // TOML cannot hold `env = "dev"` and `[env.admin]` together; say so in envvault's terms.
+    if (format === "toml" && /^\s*env\s*=/m.test(text) && /^\s*\[env\./m.test(text)) {
+      throw new Error(
+        'config: "env" is set as a name (env = "...") and as tables ([env.<name>]) in the same file. ' +
+          'Use one form: a single env = "dev", or one [env.<name>] table per environment.',
+      );
+    }
+    throw err;
+  }
   if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
     throw new Error("Config root must be an object");
   }
@@ -304,7 +316,7 @@ function walkNodes(
  *
  * Settings inherit root → project file → environment table, the nearest one winning per key. A root's `file` is not
  * inherited: every environment names its own. Targets are named `<project>/<env table key>`; a project with a single
- * `env` (and no tree) is one target named after its project.
+ * `env` (and no tree) is one target named `<project>/<env>`, like the table form.
  */
 export function resolveProjectTargets(file: TreeFile, inherited: TreeSettings, included: boolean): TreeTarget[] {
   const { config, dir } = file;
@@ -332,7 +344,10 @@ export function resolveProjectTargets(file: TreeFile, inherited: TreeSettings, i
     return out;
   }
   if (config.sync === false) return [];
-  return [makeTarget(file, included ? (base.project ?? rel(dir)) : ".", dir, withFile, "(config root)")];
+  if (!included) return [makeTarget(file, ".", dir, withFile, "(config root)")];
+  const project = base.project ?? rel(dir);
+  const env = (withFile.env ?? "default").toLowerCase();
+  return [makeTarget(file, `${project}/${env}`, dir, { ...withFile, project }, "(config root)")];
 }
 
 /**

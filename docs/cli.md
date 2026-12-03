@@ -153,7 +153,7 @@ file = '.env.dev'
 ```
 
 - **One target per environment.** Each `[env.<name>]` table is a target named `<project>/<name>` (`backend-cli/admin`), so `envvault tree pull backend-cli` selects all of a project's environments. The table key is the environment name unless the table sets `env = '...'`. A table accepts `file`, `merge`, `create`, `sync`, and may override `project` / `workspace`.
-- **Other shapes.** A project config may instead set a single top-level `env` (one target, named after the project; its `file` defaults to `.env`) or use ordinary `[tree.*]` nodes rooted at its own directory. `env` as a string and as a table in one file is an error, and so are `[env.*]` tables together with `[tree.*]` or a top-level `file`.
+- **Other shapes.** A project config may instead set a single top-level `env` (one target, named `<project>/<env>`; its `file` defaults to `.env`) or use ordinary `[tree.*]` nodes rooted at its own directory. `env` as a string and as a table in one file is an error, and so are `[env.*]` tables together with `[tree.*]` or a top-level `file`.
 - **Which directories.** Entries are directories inside the root's folder. An explicit entry with no config file is an error, and so is a glob that matches no directory that has one (no silent skips); directories a glob matches that have no config are ignored. Wildcards skip `node_modules` and hidden directories. A root may also keep its own `[tree.*]` nodes.
 - **One level deep.** An included file can't have `include`, and `remote` and `requires` can only be set in the root.
 - **Settings inherit** root → project file → `[env.*]` table: `workspace`, `project`, `env`, `create` and `merge` (and `sync`, which skips a project or one environment) come from the nearest one, per key, with no deep merge. The root's `file` is not inherited; each environment names its own.
@@ -171,7 +171,7 @@ Every command that loads a config (`tree list|pull|push`, and plain `pull` / `pu
 
 Each error lists the targets, the config file and key each came from, and a fix. Nothing is changed before the check passes. Workspaces are compared as written: a target with `workspace = 'a'` and one with none (your active workspace) are not known to collide, so they are not reported. File names are never checked against a convention; mappings are explicit.
 
-A target whose file doesn't exist yet is only a **warning**: `tree push` skips it with a message and carries on (a single `envvault push` still fails with `File not found`). `tree list` shows each target's source config, and `--json` adds `source` (`{ file, key }`) to every target, plus `errors` and `warnings` lists (each with `code`, `message`, `targets` and `sources`).
+A target whose file doesn't exist yet is only a **warning**: `tree push` skips it with a message and carries on (a single `envvault push` still fails with `File not found`). `tree list` prints the targets as a tree (a target's name is its key path, so `web/api` sits under `web`) with each target's project/env, file, workspace and source config, and hides this warning unless you pass `--check-files`. `--json` adds `source` (`{ file, key }`) to every target, plus `errors` and `warnings` lists (each with `code`, `message`, `targets` and `sources`).
 
 ### Version guard
 
@@ -207,7 +207,7 @@ Permissions belong to a project/environment, not to a directory, so each target 
 To see this before running anything:
 
 ```bash
-envvault tree list           # adds an ACCESS column (read, write, write + delete, manager, no access)
+envvault tree list           # prints targets as a tree, with your access on each (read, write, write + delete, manager, no access)
 envvault tree pull -n       # dry run: marks targets that would fail, or be skipped with --skip-denied
 ```
 
