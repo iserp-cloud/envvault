@@ -1,0 +1,49 @@
+# Changelog
+
+## 0.4.0
+
+### Added
+
+- **`include` (split configs).** A root `envvault.toml` / `envvault.json` can list project folders with
+  `include = ['backend/cli', 'module/*']` (directories relative to the root, `*` and `**` allowed). Each folder
+  carries its own small config. Fully opt-in: a config without `include` resolves exactly as before.
+- **`[env.<name>]` tables in a project config**: one target per environment, named `<project>/<env>`
+  (`backend-cli/admin`), so `envvault tree pull backend-cli` selects all of a project's environments. A project config
+  may instead keep a single top-level `env`, or use ordinary `[tree.*]` nodes. In JSON, `env` is an object.
+- **`requires`** (root only): a semver range for the CLI version, e.g. `requires = '>=0.4.0'`. An older CLI stops with
+  the required version, the installed version and `npm i -g @iserp/envvault`.
+- Inside an included project's folder the CLI finds the root that includes it and applies the root's `remote` and
+  settings (`workspace`, `project`, `env`, `create`, `merge`, `sync`, nearest wins per key). `tree list|pull|push` there
+  cover that project only. A project no root includes stays standalone; two roots including one project is an error.
+- `envvault tree init --monorepo` writes a root with `include` and one sample project config.
+- `tree list` shows each target's source config file; `--json` adds `source` (`{ file, key }`) to every target and
+  `errors` / `warnings` lists.
+
+### Validation (new errors)
+
+Every command that loads a tree config (`tree list|pull|push`, plain `pull` / `push`) now stops, before changing
+anything, with exit code 1 on:
+
+- two targets using the same file,
+- two targets on the same (workspace, project, environment), which a push would use to overwrite each other,
+- two targets with the same name.
+
+Each error names the targets, the config file and key each came from, and a fix. Existing configs that define such
+conflicts (for example a parent mapping `.env.admin` to `admin` plus a child mapping the same file) now fail instead of
+syncing in a way that depends on the order of the targets.
+
+### Changed
+
+- `tree push` skips a target whose file doesn't exist, with a message and without failing the run (it used to count as
+  a failure and exit 1). A single `envvault push` still fails with `File not found`. `tree list` reports it as a warning.
+- When several targets share one directory (a project keeping `.env.dev` and `.env.prod` side by side), a command that
+  needs a single target no longer silently uses the first one: pass `-e <environment>`, which also selects that
+  environment's file. From the folder that holds the config, `pull` / `push` still sync all of its targets.
+- `envvault pull` / `push` now stop on an unreadable config instead of falling back to flags and saved defaults.
+
+### Compatibility: older CLIs
+
+CLI 0.3.x ignores keys it doesn't know. A project config with `[env.*]` tables fails loudly on it
+(`"env" must be a non-empty string`), but a root with `include` or `requires` is read as if those lines were absent:
+it reports a missing project, or, when the root names one, syncs only the root's own file. `requires` only protects
+versions that know about it, so upgrade everyone to 0.4.0 before adding `include` to a shared repository.

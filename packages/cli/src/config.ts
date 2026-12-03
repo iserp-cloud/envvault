@@ -10,7 +10,7 @@ import tls from "node:tls";
 import { join } from "node:path";
 import { decodeServiceToken, type KdfParams, type SealedBox } from "@envvault/shared";
 import { config as loadDotenv } from "dotenv";
-import { loadTreeFile } from "./tree.js";
+import { loadTreeSettings } from "./tree.js";
 import { setTrustedFingerprint } from "./ui.js";
 
 loadDotenv();
@@ -281,8 +281,8 @@ export function remoteSource(): { url?: string; from: string } {
   if (flagRemote) return { url: flagRemote, from: "--remote flag" };
   const env = process.env.ENVVAULT_REMOTE?.trim();
   if (env) return { url: env.replace(/\/$/, ""), from: "ENVVAULT_REMOTE" };
-  const tree = loadTreeFile(process.cwd());
-  if (tree?.config.remote) return { url: tree.config.remote, from: tree.path };
+  const tree = loadTreeSettings(process.cwd());
+  if (tree?.remote) return { url: tree.remote, from: tree.path };
   const project = asConfig(readJsonFile(getProjectConfigPath()));
   if (project.remote) return { url: project.remote, from: getProjectConfigPath() };
   const global = asConfig(readJsonFile(getGlobalConfigPath()));
@@ -299,11 +299,12 @@ export function loadConfig(): EnvVaultConfig {
   const overlay = projectFields(project);
 
   // The nearest envvault.json / envvault.toml (here or in a parent directory) wins.
-  const tree = loadTreeFile(process.cwd())?.config;
+  // Inside an included project's folder, the root that includes it supplies the hub and the shared settings.
+  const loadedTree = loadTreeSettings(process.cwd());
   const fromTree: ProjectConfig = {};
-  if (tree?.remote) fromTree.remote = tree.remote;
-  if (tree?.project) fromTree.defaultProject = tree.project;
-  if (tree?.env) fromTree.defaultEnv = tree.env;
+  if (loadedTree?.remote) fromTree.remote = loadedTree.remote;
+  if (loadedTree?.settings.project) fromTree.defaultProject = loadedTree.settings.project;
+  if (loadedTree?.settings.env) fromTree.defaultEnv = loadedTree.settings.env;
 
   const merged: EnvVaultConfig = {
     ...global,
