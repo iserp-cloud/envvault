@@ -16,7 +16,8 @@ import { loadConfig, requireSession, type EnvVaultConfig } from "../config.js";
 import { ensureEnvironment, hubEnvironmentAccess, hubGetEnv, hubSaveEnv, isDenied, type AccessLevel } from "../remote.js";
 import { resolveTenantArg, writeSecretFile } from "../cli/helpers.js";
 import { loadTreeTargets } from "../context.js";
-import { selectMany } from "../cli/select.js";
+import { selectTree } from "../cli/select-tree.js";
+import { targetDir, targetSegments } from "../cli/tree-view.js";
 import { filterTargets, type TreeTarget } from "../tree.js";
 import { assertValidTargets } from "../tree-validate.js";
 import { c, hint, info, messageOf, plural, rel, success, warn } from "../ui.js";
@@ -220,7 +221,7 @@ export async function syncTree(
   if (!opts.dryRun) requireSession(config);
 
   if (opts.interactive) {
-    const picked = await pickTargets(direction, targets, config, loggedIn, opts.tenant ?? opts.workspace);
+    const picked = await pickTargets(direction, targets, config, loggedIn, opts.tenant ?? opts.workspace, loaded.treeFile.dir);
     if (!picked?.length) {
       info(picked ? "Nothing selected." : "Cancelled.");
       return;
@@ -318,20 +319,22 @@ async function pickTargets(
   config: EnvVaultConfig,
   loggedIn: boolean,
   tenant?: string,
+  baseDir: string = process.cwd(),
 ): Promise<TreeTarget[] | null> {
   if (!process.stdin.isTTY) {
     throw new Error("--interactive needs a terminal. Name the targets instead, e.g. `envvault tree pull web api`.");
   }
   const access = loggedIn ? await loadTargetAccess(config, targets, tenant) : new Map<TreeTarget, TargetAccess>();
-  const choices = targets.map((t) => {
+  const where = targetSegments(targets, targetDir(baseDir));
+  const choices = targets.map((t, i) => {
     const notes = [`${t.project}/${t.env}`];
     const blocked = blockedBy(access.get(t), direction, t.create);
     if (blocked) notes.push(c.red(blocked));
     else if (direction === "push" && t.create && access.get(t) === null) notes.push(c.green("new: push creates it"));
     if (direction === "push" && !existsSync(t.file)) notes.push(c.yellow("no file yet"));
-    return { label: t.name, hint: notes.join("  "), value: t };
+    return { segments: where[i]!, hint: notes.join("  "), value: t };
   });
-  return selectMany(`Which targets do you want to ${direction}?`, choices);
+  return selectTree(`Which targets do you want to ${direction}?`, choices);
 }
 
 /**

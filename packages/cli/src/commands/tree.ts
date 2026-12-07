@@ -1,6 +1,7 @@
 import type { Command } from "commander";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { buildTree, flatten, targetDir, targetSegments } from "../cli/tree-view.js";
 import {
   filterTargets,
   findTreeFile,
@@ -19,34 +20,18 @@ import { c, hint, info, printJson, rel, success, warn } from "../ui.js";
 const CONFIG_OPTION = `Config file (default: the nearest ${TREE_FILE_NAMES.join(" / ")})`;
 
 type TreeTarget = ReturnType<typeof filterTargets>[number];
-type Branch = { label: string; target?: TreeTarget; children: Map<string, Branch> };
 
 /**
- * Print targets as a tree: a target's name is its key path, so `web/api` sits under `web`. A branch that is only a
- * group has no details; one that is also a target (`web` and `web/api`) shows both. Details line up in one column.
+ * Print targets as a tree of their directories. A folder holding one target is that target; a folder shared by
+ * several (a project's environments) lists them by environment. Details line up in one column.
  */
-export function printTargetTree(targets: TreeTarget[], details: (t: TreeTarget) => string[]): void {
-  const top: Branch = { label: "", children: new Map() };
-  for (const t of targets) {
-    let at = top;
-    for (const part of t.name.split("/")) {
-      let next = at.children.get(part);
-      if (!next) at.children.set(part, (next = { label: part, children: new Map() }));
-      at = next;
-    }
-    at.target = t;
-  }
+export function printTargetTree(targets: TreeTarget[], baseDir: string, details: (t: TreeTarget) => string[]): void {
+  const root = buildTree(targetSegments(targets, targetDir(baseDir)));
   const visible = (x: string) => x.replace(/\x1b\[[0-9;]*m/g, "");
-  const rows: Array<{ left: string; target?: TreeTarget }> = [];
-  const walk = (branch: Branch, prefix: string): void => {
-    const kids = [...branch.children.values()];
-    kids.forEach((kid, i) => {
-      const last = i === kids.length - 1;
-      rows.push({ left: `${prefix}${last ? "└── " : "├── "}${kid.target ? kid.label : c.bold(kid.label)}`, target: kid.target });
-      walk(kid, prefix + (last ? "    " : "│   "));
-    });
-  };
-  walk(top, "");
+  const rows = flatten(root).map(({ node, prefix }) => ({
+    left: `${prefix}${node.item === undefined ? c.bold(node.label) : node.label}`,
+    target: node.item === undefined ? undefined : targets[node.item],
+  }));
   const width = Math.max(0, ...rows.map((r) => visible(r.left).length));
   for (const r of rows) {
     const pad = " ".repeat(width - visible(r.left).length);
@@ -153,7 +138,7 @@ Config
         });
       }
       info(`${c.dim("Config")} ${rel(loaded.treeFile.path)}`);
-      printTargetTree(targets, (t) => [
+      printTargetTree(targets, loaded.treeFile.dir, (t) => [
         `${t.project}/${t.env}`,
         rel(t.file),
         ...(t.tenant ? [c.dim(`workspace ${t.tenant}`)] : []),

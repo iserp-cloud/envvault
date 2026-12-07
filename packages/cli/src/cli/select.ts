@@ -5,7 +5,7 @@ export type Choice<T> = { label: string; hint?: string; value: T };
 
 /** What a key press means to the list. */
 export type Key =
-  | { name: "up" | "down" | "pageup" | "pagedown" | "space" | "all" | "backspace" | "enter" | "cancel" }
+  | { name: "up" | "down" | "left" | "right" | "pageup" | "pagedown" | "space" | "all" | "backspace" | "enter" | "cancel" }
   | { name: "char"; char: string };
 
 export type SelectState = {
@@ -90,10 +90,10 @@ export function parseKeys(chunk: string): Key[] {
     const ch = chunk[i]!;
     if (ch === "\u001b") {
       const rest = chunk.slice(i);
-      const seq = /^\u001b\[(A|B|5~|6~)/.exec(rest) ?? /^\u001bO(A|B)/.exec(rest);
+      const seq = /^\u001b\[(A|B|C|D|5~|6~)/.exec(rest) ?? /^\u001bO(A|B|C|D)/.exec(rest);
       if (seq) {
         const code = seq[1]!;
-        keys.push({ name: code === "A" ? "up" : code === "B" ? "down" : code === "5~" ? "pageup" : "pagedown" });
+        keys.push({ name: code === "A" ? "up" : code === "B" ? "down" : code === "C" ? "right" : code === "D" ? "left" : code === "5~" ? "pageup" : "pagedown" });
         i += seq[0].length - 1;
       } else if (rest.length === 1) {
         keys.push({ name: "cancel" });

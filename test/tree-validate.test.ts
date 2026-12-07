@@ -211,8 +211,9 @@ describe("tree validation in the commands", () => {
   it("`tree list` (human) shows each target's source and prints the errors", async () => {
     await list();
     assert.equal(process.exitCode, 1);
-    assert.match(out.join("\n"), /└── admin\s+backend-cli\/admin\s+backend\/cli\/\.env\.admin\s+.*\(envvault\.toml\)/);
-    assert.match(out.join("\n"), /backend-cli\s+backend-cli\/\w+/, "a target that is also a parent shows its own details");
+    // The tree is drawn by folder (backend/cli), not by project name; both targets share it, so each gets a leaf.
+    assert.match(out.join("\n"), /└── backend\n\s+└── cli\n\s+├── admin\s+backend-cli\/admin\s+backend\/cli\/\.env\.admin\s+.*\(envvault\.toml\)/);
+    assert.match(out.join("\n"), /└── backend-cli\/admin\s+backend-cli\/admin\s+backend\/cli\/\.env\.admin/, "a second target with the same environment is not hidden");
     assert.match(err.join("\n"), /error: 2 targets use the same file/);
     assert.match(err.join("\n"), /Fix: give each target its own file/);
   });
