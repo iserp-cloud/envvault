@@ -125,7 +125,7 @@ export const tenantsCreate = authed
 export const tenantsMembers = authed
   .input(z.object({ tenantId: z.string().min(1) }))
   .handler(async ({ input, context }) => {
-    const username = requireUsername((context as AuthedContext).auth);
+    const username = requireHuman((context as AuthedContext).auth);
     const db = dbOf(context);
     await requireActiveMember(db, input.tenantId, username);
     const members = await listTenantMembers(db, input.tenantId);
@@ -332,7 +332,7 @@ export const tenantsDelete = authed
 export const tenantsKeyRecipients = authed
   .input(z.object({ tenantId: z.string().min(1) }))
   .handler(async ({ input, context }) => {
-    const username = requireUsername((context as AuthedContext).auth);
+    const username = requireHuman((context as AuthedContext).auth);
     const db = dbOf(context);
     await requireActiveMember(db, input.tenantId, username);
     const names = new Set(await listActiveAdminsAndOwner(db, input.tenantId));

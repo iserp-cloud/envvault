@@ -24,11 +24,11 @@ export function InvitesBanner({
 
   return (
     <div className="border-b bg-accent/40 px-4 py-3">
-      <div className="mx-auto flex max-w-5xl flex-col gap-2">
+      <div className="flex flex-col gap-2 px-2">
         {invites.map((inv) => (
           <div
             key={inv.id}
-            className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card px-4 py-3"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card px-4 py-3 shadow-xs"
           >
             <p className="text-sm">
               Invite to <span className="font-semibold">{inv.name}</span> from{" "}

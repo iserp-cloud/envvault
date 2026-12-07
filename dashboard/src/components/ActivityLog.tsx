@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { listAudit, verifyAuditLog, type AuditEvent, type Session } from "@/api";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { formatDate } from "@/lib/env-rows";
+import { ListSurface } from "@/components/ui/item-list";
+import { Page } from "@/components/layout/Page";
 
 type Props = {
   session: Session;
@@ -57,13 +58,10 @@ export function ActivityLog({
   }, [load]);
 
   return (
-    <Card>
-      <CardHeader>
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <CardTitle>{title}</CardTitle>
-            <CardDescription>{description}</CardDescription>
-          </div>
+    <Page
+      title={title}
+      description={description}
+      action={
           <div className="flex gap-2">
             {scope === "instance" && (
               <Button
@@ -89,15 +87,14 @@ export function ActivityLog({
               Refresh
             </Button>
           </div>
-        </div>
-      </CardHeader>
-      <CardContent>
-        {error && <p className="mb-3 text-sm text-destructive">{error}</p>}
-        {integrity && <p className="mb-3 text-sm">{integrity}</p>}
+      }
+    >
+        {error && <p className="text-sm text-destructive">{error}</p>}
+        {integrity && <p className="text-sm">{integrity}</p>}
         {events.length === 0 && !loading && !error ? (
           <p className="text-sm text-muted-foreground">No activity yet.</p>
         ) : (
-          <ul className="divide-y rounded-lg border text-sm">
+          <ListSurface>
             {events.map((e) => (
               <li key={e.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5">
                 <Badge variant={tone(e.action)} className="font-mono">
@@ -112,11 +109,11 @@ export function ActivityLog({
                 </span>
               </li>
             ))}
-          </ul>
+          </ListSurface>
         )}
         {more && (
           <Button
-            className="mt-3"
+            className="w-fit"
             variant="ghost"
             size="sm"
             disabled={loading}
@@ -125,7 +122,6 @@ export function ActivityLog({
             Load older
           </Button>
         )}
-      </CardContent>
-    </Card>
+    </Page>
   );
 }

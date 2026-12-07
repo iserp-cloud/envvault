@@ -57,6 +57,7 @@ import {
   deleteProjectProc,
   listProjectsProc,
 } from "./procedures/projects.js";
+import { accessGroupsDelete, accessGroupsList, accessGroupsSave, accessOverview } from "./procedures/access.js";
 import {
   environmentsCreate,
   environmentsDelete,
@@ -129,6 +130,8 @@ export const appRouter = {
     list: serviceAccountsList,
     revoke: serviceAccountsRevoke,
   },
+  access: { overview: accessOverview },
+  groups: { list: accessGroupsList, save: accessGroupsSave, delete: accessGroupsDelete },
   projects: {
     list: listProjectsProc,
     create: createProject,

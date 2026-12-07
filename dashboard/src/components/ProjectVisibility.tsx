@@ -40,6 +40,7 @@ import {
   type AclCap,
   type AclLevel,
 } from "@envvault/shared";
+import { ItemList } from "@/components/ui/item-list";
 
 const CAP_HINTS: Record<AclCap, string> = {
   delete: "Delete the environment and its saved versions",
@@ -213,9 +214,9 @@ export function ProjectVisibility({
   }
 
   return (
-    <div className="flex flex-col gap-6 p-1">
+    <div className="flex flex-col gap-5">
       <div>
-        <h2 className="font-display text-xl font-semibold">Environment access</h2>
+        <h2 className="text-base font-semibold">Environment access</h2>
         <p className="mt-1 text-sm text-muted-foreground">
           Control who can see and edit{" "}
           <span className="font-medium text-foreground">
@@ -332,7 +333,7 @@ export function ProjectVisibility({
           {accessList.length === 0 ? (
             <p className="text-sm text-muted-foreground">No access grants yet.</p>
           ) : (
-            <ul className="divide-y rounded-lg border">
+            <ItemList>
               {accessList.map((a) => (
                 <li
                   key={a.username}
@@ -373,7 +374,7 @@ export function ProjectVisibility({
                   )}
                 </li>
               ))}
-            </ul>
+            </ItemList>
           )}
         </CardContent>
       </Card>

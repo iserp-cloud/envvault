@@ -26,7 +26,7 @@ import {
   reportK8sLink,
   touchK8sCluster,
 } from "../../db/k8s.js";
-import { DEFAULT_GROUP, validateGroupName } from "@envvault/shared";
+import { DEFAULT_GROUP, hasCap, validateGroupName } from "@envvault/shared";
 import { AuthedContext, aclSatisfies, authed, dbOf, requireActiveMember, requireEnvironmentAccess, requireHuman } from "../base.js";
 
 /**
@@ -255,11 +255,21 @@ export const k8sLinksDelete = authed
     return { ok: true as const, revoked };
   });
 
+async function canShareSomething(db: ReturnType<typeof dbOf>, tenantId: string, username: string): Promise<boolean> {
+  const rows = await db.selectFrom("environment_acl").select(["level", "caps"]).where("tenant_id", "=", tenantId).where("username", "=", username).execute();
+  return rows.some((r) => hasCap(r.level, r.caps, "share"));
+}
+
 export const k8sClustersList = authed
   .input(z.object({ tenantId: z.string().min(1) }))
   .handler(async ({ input, context }) => {
     const db = dbOf(context);
-    await requireActiveMember(db, input.tenantId, requireHuman((context as AuthedContext).auth));
+    const username = requireHuman((context as AuthedContext).auth);
+    const { role } = await requireActiveMember(db, input.tenantId, username);
+    // The list names clusters and namespaces: for those who manage tokens or can link an environment.
+    if (role !== "owner" && role !== "admin" && !(await canShareSomething(db, input.tenantId, username))) {
+      throw new ORPCError("FORBIDDEN", { message: "Only owners, admins and people who can share an environment can list clusters" });
+    }
     const seen = new Map((await listK8sClusters(db, input.tenantId)).map((c) => [c.cluster, c]));
     const accounts = (await listServiceAccounts(db, input.tenantId)).filter((a) => a.username.startsWith(CLUSTER_PREFIX));
     return Promise.all(accounts.map(async (a) => {

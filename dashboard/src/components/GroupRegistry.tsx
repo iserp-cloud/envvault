@@ -4,6 +4,7 @@ import { DEFAULT_GROUP, cleanLabels, validateGroupName } from "@envvault/shared"
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Surface } from "@/components/ui/card";
 
 /**
  * The group names of one environment. Registering a name here makes it a choice on every key's Group menu,
@@ -46,7 +47,7 @@ export function GroupRegistry({
   }
 
   return (
-    <div ref={panel} className="mb-4 rounded-xl border bg-card p-4 shadow-xs">
+    <Surface ref={panel} className="mb-4 p-4">
       <p className="text-sm font-medium">Key groups</p>
       <p className="mt-0.5 text-xs text-muted-foreground">
         A Kubernetes link takes one group and writes it as a Secret or a ConfigMap. Keys with no group are in
@@ -98,6 +99,6 @@ export function GroupRegistry({
           </Button>
         </form>
       )}
-    </div>
+    </Surface>
   );
 }

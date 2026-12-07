@@ -5,6 +5,7 @@ import type {
   TenantRow,
 } from "./schema.js";
 import { getUser } from "./users.js";
+import { removeFromAccessGroups } from "./access-groups.js";
 
 export async function createTenant(db: Kysely<DbSchema>, tenant: TenantRow): Promise<void> {
   await db.insertInto("tenants").values(tenant).execute();
@@ -191,6 +192,7 @@ export async function removeTenantMember(
       .where("tenant_id", "=", tenantId)
       .where("username", "=", username)
       .execute();
+    await removeFromAccessGroups(trx, tenantId, username);
   });
 }
 
@@ -220,6 +222,7 @@ export async function deleteTenant(
     await trx.deleteFrom("environments").where("tenant_id", "=", tenantId).execute();
     await trx.deleteFrom("projects").where("tenant_id", "=", tenantId).execute();
     await trx.deleteFrom("tenant_members").where("tenant_id", "=", tenantId).execute();
+    await trx.deleteFrom("access_groups").where("tenant_id", "=", tenantId).execute();
     await trx.deleteFrom("tenants").where("id", "=", tenantId).execute();
   });
 }

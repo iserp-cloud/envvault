@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { Check, Copy, Terminal } from "lucide-react";
+import { Check, Copy } from "lucide-react";
 import {
   createServiceToken,
   listGrantableEnvironments,
@@ -11,7 +11,7 @@ import {
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -19,6 +19,8 @@ import { isUnauthorized } from "@/lib/auth-errors";
 import { formatDate } from "@/lib/env-rows";
 import { useConfirm } from "@/components/ConfirmDialog";
 import { Checkbox } from "@/components/ui/checkbox";
+import { ListSurface } from "@/components/ui/item-list";
+import { Page } from "@/components/layout/Page";
 
 type Props = {
   session: Session;
@@ -140,17 +142,8 @@ export function ServiceTokens({ session, onAuthFailure }: Props) {
   }
 
   return (
+    <Page title="Service tokens" description="Give CI/CD read access to specific environments without a human login. The token holds its own key, which the server never sees, and expires automatically.">
     <Card>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2 text-base">
-          <Terminal className="size-4" />
-          Service tokens
-        </CardTitle>
-        <CardDescription>
-          Give CI/CD read access to specific environments without a human login. The token holds its own
-          key — the server never sees it — and expires automatically.
-        </CardDescription>
-      </CardHeader>
       <CardContent className="space-y-4">
         {error && (
           <Alert variant="destructive">
@@ -260,9 +253,11 @@ export function ServiceTokens({ session, onAuthFailure }: Props) {
             </p>
           </div>
         )}
+      </CardContent>
+    </Card>
 
         {accounts.length > 0 && (
-          <ul className="divide-y rounded-lg border">
+          <ListSurface>
             {accounts.map((a) => (
               <li key={a.username} className="flex flex-wrap items-center gap-3 px-4 py-3">
                 <span className="font-mono text-sm font-medium">{a.username}</span>
@@ -277,9 +272,8 @@ export function ServiceTokens({ session, onAuthFailure }: Props) {
                 )}
               </li>
             ))}
-          </ul>
+          </ListSurface>
         )}
-      </CardContent>
-    </Card>
+    </Page>
   );
 }

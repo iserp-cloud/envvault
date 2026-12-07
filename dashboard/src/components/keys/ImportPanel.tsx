@@ -4,6 +4,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { detectAndParseImport, type ImportFormat } from "../../env-import";
+import { Surface } from "@/components/ui/card";
 
 type Props = {
   text: string;
@@ -38,7 +39,7 @@ export function ImportPanel({ text, onText, hint, onMerge, onReplace }: Props) {
   }, [text]);
 
   return (
-    <div ref={panel} className="mb-4 space-y-3 rounded-xl border bg-card p-4 shadow-xs">
+    <Surface ref={panel} className="mb-4 space-y-3 p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-sm font-medium" title="Groups: `# @group name` lines in .env, or a nested object per group in JSON">
           Paste .env or JSON
@@ -68,6 +69,6 @@ export function ImportPanel({ text, onText, hint, onMerge, onReplace }: Props) {
           Replace all
         </Button>
       </div>
-    </div>
+    </Surface>
   );
 }

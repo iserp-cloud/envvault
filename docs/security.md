@@ -68,9 +68,19 @@ The CLI never writes your decrypted private key to disk.
 
 Malware running as you can still read what you can read — a keychain stops casual disk theft, backups and stray copies of the config file, not a compromised session. Use full-disk encryption.
 
+## Access groups
+
+Workspace owners and admins can bundle per-environment **Read / Update / Delete** into groups (Workspace settings → Groups) and add people to them (Workspace settings → Users). The owner is not listed: they hold every environment already.
+
+- Saving stores the group first, then applies the change **from your browser**, which holds the keys. Changes you don't have permission to make are listed before you confirm and again after saving; the group keeps them.
+- **Access granted directly is never lowered or removed by a group.** The server records which part of each grant was direct, so leaving a group goes back to exactly that part. Grants made before groups existed count as direct.
+- Removing access re-keys the environment.
+- If access doesn't match the groups (a failure, a cancelled key fingerprint prompt, a closed page, or access changed by hand), every owner or admin sees the changes they have permission to make on the Users and Groups pages, and can **Review and apply** them.
+- **Who can see what.** Owners and admins see every group. A member sees only the groups they are in. The Kubernetes cluster list is shown to owners, admins and people who can share an environment. Service tokens can't list groups or members or look up anyone's key.
+
 ## Service tokens (CI/CD)
 
-Workspace owners/admins can create **service tokens** (Settings → Service tokens) for machines:
+Workspace owners/admins can create **service tokens** (Workspace settings → Service tokens) for machines:
 
 - The keypair is generated in your browser; the private key lives only inside the token string (`evt_…`). The server stores the public key and a hashed bearer token.
 - Access is granted per environment (read or read/write) by wrapping the DEK for the service key — exactly like a human grant. Anything not granted stays unreadable.
@@ -82,7 +92,7 @@ Workspace owners/admins can create **service tokens** (Settings → Service toke
 
 - **Rate limits live in the database** (shared across replicas, survive restarts) and use the real client address. `X-Forwarded-For` is **ignored unless you declare trusted proxies** (`ENVVAULT_TRUSTED_PROXIES`), so it can't be forged to dodge limits or poison the audit log.
 - **Per-account throttling:** repeated failed sign-ins throttle an account for 15 minutes regardless of source address — except from addresses that have signed in to it before, so an attacker can't use the throttle to lock the owner out.
-- **Devices:** Settings → *Signed-in devices* lists every active session (address, browser, time) with per-device revoke and *Sign out all other devices*. Sessions last 14 days by default.
+- **Devices:** Workspace settings → Account → *Sessions* lists every active session (address, browser, time) with per-device revoke and *Sign out all other devices*. Sessions last 14 days by default.
 - **Idle lock and refresh:** the dashboard clears its in-memory keys after 15 minutes without input. The decrypted private key lives in memory; for a short grace window (10 minutes after your last input, `REFRESH_GRACE_MINUTES` in `dashboard/src/api.ts`) it is also kept in this tab's `sessionStorage` so a page refresh doesn't ask for the password again. That copy is readable by script running on the page and by anyone at the open browser, so set the constant to 0 to keep the key in memory only. Locking, signing out, the idle lock, an expired session and closing the tab all wipe it. After a lock, or a refresh outside the window, you see an "Unlock" screen and re-enter your password. Unlocking is a normal sign-in (the password is proved to the hub and throttled like any login), so a stolen session token can't be used to fetch your sealed key for offline guessing. The session token is kept in `sessionStorage` — this tab only, gone when it closes — only so the previous session can be retired on unlock and the username shown. *Sign out* revokes the session on the hub (best effort: if you're offline it just expires). Tabs duplicated from one another share a token, so locking one doesn't lock the other.
 - **Pending key rotations:** removing a member (or revoking a service token) flags every environment they could read until someone with the rotate permission re-keys it; the dashboard shows a *Key rotation pending* banner with a one-click *Rotate key now*, so a failed or skipped rotation can't be forgotten.
 - **First-run setup token:** a fresh hub won't let the first visitor claim the admin account without a setup token (printed in the Node server log, or `ENVVAULT_SETUP_TOKEN` on Workers). With none configured, the first account can't be created at all.
@@ -91,7 +101,7 @@ Workspace owners/admins can create **service tokens** (Settings → Service toke
 
 ## Audit log
 
-The server records who did what, when and from which IP: sign-ins (including failures), signups, recoveries, password changes, secret **reads**, saves, grants, rotations, project/workspace changes, invites, admin actions and service-token activity. It never records values, keys or passwords. Instance admins see everything (Administration → Server activity); workspace owners/admins see their workspace (Settings → Workspace activity). Events are kept for 365 days by default (`ENVVAULT_AUDIT_RETENTION_DAYS`). Each entry carries an HMAC (keyed by `ENVVAULT_PEPPER`), and *Administration → Verify integrity* flags entries edited by someone with only database access. Deleted entries are not detectable — ship logs off-box if that matters.
+The server records who did what, when and from which IP: sign-ins (including failures), signups, recoveries, password changes, secret **reads**, saves, grants, rotations, project/workspace changes, invites, admin actions and service-token activity. It never records values, keys or passwords. Instance admins see everything (Workspace settings → Server → Activity log); workspace owners/admins see their workspace (Workspace settings → Workspace → Activity log). Events are kept for 365 days by default (`ENVVAULT_AUDIT_RETENTION_DAYS`). Each entry carries an HMAC (keyed by `ENVVAULT_PEPPER`), and *Server → Activity log → Verify integrity* flags entries edited by someone with only database access. Deleted entries are not detectable — ship logs off-box if that matters.
 
 ## What gets printed
 
