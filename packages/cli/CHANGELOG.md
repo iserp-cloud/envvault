@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.4.3
+
+### Changed
+
+- **`tree list` and `tree pull|push -i` draw the tree by folder**, not by project name: `services/api` sits under
+  `services`, and a folder shared by several environments lists them (`dev`, `prod`). The project/env stays in the
+  details column. `--json` is unchanged.
+- **`tree pull|push --interactive` is a tree picker.** Space on a folder picks everything inside it, ←/→ fold and
+  open a folder, typing filters (matches keep their parents), ctrl+a picks all. Long rows are cut to the terminal
+  width instead of wrapping.
+- **A target in the config's own folder is listed by its target name**, not as `.`.
+- **Hubs with this change refuse service tokens** when they ask for the group list, the member list, owner and admin
+  public keys or a user's public key. No CLI command that works with `ENVVAULT_TOKEN` uses these; a script that calls
+  them directly with a service token now gets "Not available to service accounts".
+
 ## 0.4.1
 
 ### Changed

@@ -171,7 +171,7 @@ Every command that loads a config (`tree list|pull|push`, and plain `pull` / `pu
 
 Each error lists the targets, the config file and key each came from, and a fix. Nothing is changed before the check passes. Workspaces are compared as written: a target with `workspace = 'a'` and one with none (your active workspace) are not known to collide, so they are not reported. File names are never checked against a convention; mappings are explicit.
 
-A target whose file doesn't exist yet is only a **warning**: `tree push` skips it with a message and carries on (a single `envvault push` still fails with `File not found`). `tree list` prints the targets as a tree (a target's name is its key path, so `web/api` sits under `web`) with each target's project/env, file, workspace and source config, and hides this warning unless you pass `--check-files`. `--json` adds `source` (`{ file, key }`) to every target, plus `errors` and `warnings` lists (each with `code`, `message`, `targets` and `sources`).
+A target whose file doesn't exist yet is only a **warning**: `tree push` skips it with a message and carries on (a single `envvault push` still fails with `File not found`). `tree list` prints the targets as a tree of their folders (`services/api` sits under `services`; a folder shared by several environments lists them by environment) with each target's project/env, file, workspace and source config, and hides this warning unless you pass `--check-files`. `--json` adds `source` (`{ file, key }`) to every target, plus `errors` and `warnings` lists (each with `code`, `message`, `targets` and `sources`).
 
 ### Version guard
 
@@ -246,7 +246,7 @@ envvault trust reset                                       # forget remembered p
 
 ## CI/CD: service tokens
 
-Create a token in the dashboard (Settings → Service tokens), then in CI:
+Create a token in the dashboard (Workspace settings → Service tokens), then in CI:
 
 ```bash
 export ENVVAULT_TOKEN=evt_…          # the hub URL is embedded in the token
