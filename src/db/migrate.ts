@@ -3,11 +3,30 @@ import type { Database as DbSchema } from "./schema.js";
 import { getSetting, setSetting } from "./settings.js";
 
 /** Bump when the schema below changes. Skips DDL when current. */
-export const SCHEMA_VERSION = "zk-6";
+export const SCHEMA_VERSION = "zk-6.1";
 
 export async function ensureSchema(db: Kysely<DbSchema>): Promise<void> {
   await ensureSchemaCore(db);
   await ensureK8sTables(db);
+  await ensureAccessGroupTables(db);
+  // Recorded last, so a database where a step failed still reports a pending migration.
+  if ((await getSetting(db, "schema_version")) !== SCHEMA_VERSION) await setSetting(db, "schema_version", SCHEMA_VERSION);
+}
+
+/** Access groups: a new table, added to a database already at the current version. */
+async function ensureAccessGroupTables(db: Kysely<DbSchema>): Promise<void> {
+  await sql`
+    CREATE TABLE IF NOT EXISTS access_groups (
+      id TEXT PRIMARY KEY NOT NULL,
+      tenant_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      permissions TEXT NOT NULL DEFAULT '{}',
+      members TEXT NOT NULL DEFAULT '[]',
+      updated_at TEXT NOT NULL
+    )
+  `.execute(db);
+  await sql`CREATE INDEX IF NOT EXISTS access_groups_tenant_idx ON access_groups (tenant_id)`.execute(db);
+  await addColumn(db, "environment_acl", "direct", "TEXT");
 }
 
 /** Kubernetes links: new tables only, so they are added to a database already at the current version. */
@@ -234,8 +253,6 @@ async function ensureSchemaCore(db: Kysely<DbSchema>): Promise<void> {
   `.execute(db);
   await sql`CREATE INDEX IF NOT EXISTS audit_at_idx ON audit_log (at)`.execute(db);
   await sql`CREATE INDEX IF NOT EXISTS audit_tenant_idx ON audit_log (tenant_id, at)`.execute(db);
-
-  await setSetting(db, "schema_version", SCHEMA_VERSION);
 }
 
 /** Add a column to an existing table if it isn't there yet (identifiers are fixed literals). */

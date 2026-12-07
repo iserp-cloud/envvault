@@ -31,7 +31,7 @@ pnpm serve
 # open http://127.0.0.1:3847 — the first account becomes the administrator
 ```
 
-Add people from **Administration → Invite someone** (single-use links), or let anyone sign up with `ENVVAULT_SIGNUP=open`.
+Add people from **Workspace settings → Server → Invites** (single-use links), or let anyone sign up with `ENVVAULT_SIGNUP=open`.
 
 CLI from this repo (`pnpm envvault …`) or from npm after publish:
 

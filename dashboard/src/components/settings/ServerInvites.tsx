@@ -1,39 +1,17 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { Check, Copy, Link2, ShieldCheck, UserX, UserCheck } from "lucide-react";
-import {
-  adminCreateInvite,
-  adminListInvites,
-  adminListUsers,
-  adminRevokeInvite,
-  adminSetUserRole,
-  adminSetUserStatus,
-  type AdminInvite,
-  type AdminUser,
-  type Session,
-  type TenantMeta,
-} from "@/api";
-import { ActivityLog } from "@/components/ActivityLog";
+import { Check, Copy, Link2 } from "lucide-react";
+import { adminCreateInvite, adminListInvites, adminRevokeInvite, type AdminInvite, type Session, type TenantMeta } from "@/api";
+import { Page } from "@/components/layout/Page";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { isUnauthorized } from "@/lib/auth-errors";
 import { formatDate } from "@/lib/env-rows";
-
-type Props = {
-  session: Session;
-  tenants: TenantMeta[];
-  onAuthFailure: () => void;
-};
+import { ListSurface } from "@/components/ui/item-list";
 
 const EXPIRY: Array<[string, string]> = [
   ["24", "1 day"],
@@ -49,8 +27,7 @@ const STATE_VARIANT = {
   expired: "outline",
 } as const;
 
-export function AdminPage({ session, tenants, onAuthFailure }: Props) {
-  const [users, setUsers] = useState<AdminUser[]>([]);
+export function ServerInvites({ session, tenants, onAuthFailure }: { session: Session; tenants: TenantMeta[]; onAuthFailure: () => void }) {
   const [invites, setInvites] = useState<AdminInvite[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -62,9 +39,7 @@ export function AdminPage({ session, tenants, onAuthFailure }: Props) {
   const [copied, setCopied] = useState(false);
 
   // Workspaces this admin may invite people into.
-  const inviteTargets = tenants.filter(
-    (t) => t.kind === "org" && (t.role === "owner" || t.role === "admin"),
-  );
+  const inviteTargets = tenants.filter((t) => t.kind === "org" && (t.role === "owner" || t.role === "admin"));
 
   const fail = useCallback(
     (err: unknown, fallback: string) => {
@@ -76,11 +51,9 @@ export function AdminPage({ session, tenants, onAuthFailure }: Props) {
 
   const refresh = useCallback(async () => {
     try {
-      const [u, i] = await Promise.all([adminListUsers(session), adminListInvites(session)]);
-      setUsers(u);
-      setInvites(i);
+      setInvites(await adminListInvites(session));
     } catch (err) {
-      fail(err, "Failed to load administration data");
+      fail(err, "Failed to load invites");
     }
   }, [session, fail]);
 
@@ -128,30 +101,15 @@ export function AdminPage({ session, tenants, onAuthFailure }: Props) {
   }
 
   return (
-    <div className="mx-auto flex w-full max-w-4xl flex-col gap-6 p-6">
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight">Administration</h1>
-        <p className="mt-1 text-sm text-muted-foreground">
-          Invite people and manage who can sign in to this server.
-        </p>
-      </div>
-
+    <Page title="Invites" description="Each link works once and expires. The person chooses their own password in their browser; you never see it.">
       {error && (
         <Alert variant="destructive">
           <AlertDescription>{error}</AlertDescription>
         </Alert>
       )}
-
       <Card>
-        <CardHeader>
-          <CardTitle>Invite someone</CardTitle>
-          <CardDescription>
-            Each link works once and expires. The person chooses their own password in their
-            browser — you never see it.
-          </CardDescription>
-        </CardHeader>
         <CardContent className="space-y-4">
-          <form onSubmit={(e) => void onCreateInvite(e)} className="grid gap-3 sm:grid-cols-2">
+          <form onSubmit={(e) => void onCreateInvite(e)} className="grid max-w-3xl gap-3 sm:grid-cols-2">
             <div className="space-y-2 sm:col-span-2">
               <Label htmlFor="invite-note">Note (optional)</Label>
               <Input
@@ -235,9 +193,11 @@ export function AdminPage({ session, tenants, onAuthFailure }: Props) {
               </p>
             </div>
           )}
+        </CardContent>
+      </Card>
 
           {invites.length > 0 && (
-            <ul className="divide-y rounded-lg border">
+            <ListSurface>
               {invites.map((inv) => (
                 <li key={inv.id} className="flex flex-wrap items-center gap-3 px-4 py-3">
                   <Badge variant={STATE_VARIANT[inv.state]}>{inv.state}</Badge>
@@ -262,89 +222,8 @@ export function AdminPage({ session, tenants, onAuthFailure }: Props) {
                   )}
                 </li>
               ))}
-            </ul>
+            </ListSurface>
           )}
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader>
-          <CardTitle>Users</CardTitle>
-          <CardDescription>
-            Disabling a user signs them out everywhere and blocks sign-in. Their encrypted data
-            stays; revoke their workspace access to rotate keys.
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <ul className="divide-y rounded-lg border">
-            {users.map((u) => {
-              const self = u.username === session.username;
-              return (
-                <li key={u.username} className="flex flex-wrap items-center gap-3 px-4 py-3">
-                  <span className="grid size-8 place-items-center rounded-full bg-primary/15 text-xs font-semibold uppercase text-primary">
-                    {u.username.slice(0, 2)}
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-medium">
-                      {u.username}
-                      {self && <span className="ml-2 text-xs text-muted-foreground">(you)</span>}
-                    </p>
-                    <p className="text-xs text-muted-foreground">Joined {formatDate(u.createdAt)}</p>
-                  </div>
-                  {u.kind === "service" && <Badge variant="secondary">service</Badge>}
-                  {u.role === "admin" && <Badge variant="outline">admin</Badge>}
-                  {u.status === "disabled" && <Badge variant="destructive">disabled</Badge>}
-                  {!self && u.kind === "user" && (
-                    <div className="flex gap-1">
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        disabled={busy}
-                        onClick={() =>
-                          void run(
-                            () =>
-                              adminSetUserRole(session, u.username, u.role === "admin" ? "member" : "admin"),
-                            "Role change failed",
-                          )
-                        }
-                      >
-                        <ShieldCheck />
-                        {u.role === "admin" ? "Remove admin" : "Make admin"}
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant={u.status === "active" ? "destructive" : "ghost"}
-                        disabled={busy}
-                        onClick={() =>
-                          void run(
-                            () =>
-                              adminSetUserStatus(
-                                session,
-                                u.username,
-                                u.status === "active" ? "disabled" : "active",
-                              ),
-                            "Status change failed",
-                          )
-                        }
-                      >
-                        {u.status === "active" ? <UserX /> : <UserCheck />}
-                        {u.status === "active" ? "Disable" : "Enable"}
-                      </Button>
-                    </div>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        </CardContent>
-      </Card>
-
-      <ActivityLog
-        session={session}
-        scope="instance"
-        title="Server activity"
-        description="Sign-ins, access changes, invites and secret reads across the whole server."
-      />
-    </div>
+    </Page>
   );
 }

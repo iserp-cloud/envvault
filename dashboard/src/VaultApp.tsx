@@ -46,7 +46,15 @@ import { CommandPalette } from "@/components/palette/CommandPalette";
 import { Sidebar } from "@/components/sidebar/Sidebar";
 import { useProjectEnvironments } from "@/hooks/useProjectEnvironments";
 import { GroupRegistry } from "@/components/GroupRegistry";
-import { AdminPage } from "@/components/AdminPage";
+import { Page } from "@/components/layout/Page";
+import { ActivityLog } from "@/components/ActivityLog";
+import { GeneralSettings } from "@/components/settings/GeneralSettings";
+import { ServerInvites } from "@/components/settings/ServerInvites";
+import { ServerUsers } from "@/components/settings/ServerUsers";
+import { ServiceTokens } from "@/components/ServiceTokens";
+import { Sessions } from "@/components/Sessions";
+import { GroupsPage } from "@/components/access/GroupsPage";
+import { UsersPage } from "@/components/access/UsersPage";
 import { RecoveryKeyPanel } from "@/components/RecoveryKeyPanel";
 import { Logo } from "@/components/Logo";
 import { EnvHistory } from "@/components/EnvHistory";
@@ -56,7 +64,6 @@ import { InvitesBanner } from "@/components/InvitesBanner";
 import { PasswordDialog } from "@/components/PasswordDialog";
 import { RecoveryKeyDialog } from "@/components/RecoveryKeyDialog";
 import { ProjectVisibility } from "@/components/ProjectVisibility";
-import { TenantSettings } from "@/components/TenantSettings";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -109,6 +116,8 @@ export function VaultApp({ session, onLock, onSignOut, onSessionUpdate, onAuthFa
   // Where you were before a refresh, from the URL hash (see lib/route.ts).
   const [start] = useState(() => parseRoute(window.location.hash));
   const [page, setPage] = useState<AppPage>(start.page);
+  // The open group or person on the Groups / Users pages.
+  const [routeId, setRouteId] = useState<string | null>(start.id);
   const [projectPane, setProjectPane] = useState<ProjectPane>(start.pane);
   // The panel is reset when a different environment is opened, not when the same one reloads (a refresh keeps
   // the panel the URL named).
@@ -171,8 +180,12 @@ export function VaultApp({ session, onLock, onSignOut, onSessionUpdate, onAuthFa
   const canDeleteEnv = canRemoveFromEnv && environments.length > 1;
   const activeTenant = tenants.find((t) => t.id === session.activeTenantId);
   const isOrg = activeTenant?.kind === "org";
-  const canInvite =
-    isOrg && (activeTenant?.role === "owner" || activeTenant?.role === "admin");
+  /** For code that has a thrown error in hand: sign out only when the hub really rejected our token. */
+  const onAuthError = (err: unknown): boolean => {
+    if (!isUnauthorized(err)) return false;
+    onAuthFailure();
+    return true;
+  };
   const canCreateProject =
     activeTenant?.role === "owner" || activeTenant?.role === "admin";
 
@@ -409,9 +422,9 @@ export function VaultApp({ session, onLock, onSignOut, onSessionUpdate, onAuthFa
 
   // Keep the URL in step with where you are, without adding history entries.
   useEffect(() => {
-    const hash = formatRoute({ page, project: selected, env: selectedEnv, pane: projectPane });
+    const hash = formatRoute({ page, project: selected, env: selectedEnv, pane: projectPane, id: routeId });
     if (window.location.hash !== hash) window.history.replaceState(null, "", hash);
-  }, [page, selected, selectedEnv, projectPane]);
+  }, [page, selected, selectedEnv, projectPane, routeId]);
 
   async function onSwitchTenant(tenantId: string) {
     const next = { ...session, activeTenantId: tenantId };
@@ -662,6 +675,61 @@ export function VaultApp({ session, onLock, onSignOut, onSessionUpdate, onAuthFa
     );
   }
 
+  /** One settings screen per sidebar item. The sidebar hides what you may not use; a typed address can still ask. */
+  function settingsPage() {
+    const manager = activeTenant?.role === "owner" || activeTenant?.role === "admin";
+    const serverAdmin = session.role === "admin";
+    const note = (text: string) => <p className="p-6 text-sm text-muted-foreground">{text}</p>;
+    switch (page) {
+      case "groups":
+        if (!isOrg) return note("Groups belong to an organization workspace. Switch to one from the menu on the left.");
+        return <GroupsPage session={session} tenant={activeTenant} id={routeId} onSelect={setRouteId} onAuthFailure={onAuthError} />;
+      case "users":
+        if (!isOrg) return note("Users belong to an organization workspace. Switch to one from the menu on the left.");
+        return <UsersPage session={session} tenant={activeTenant} members={members} onMembersChanged={() => refreshMembers()} id={routeId} onSelect={setRouteId} onAuthFailure={onAuthError} />;
+      case "tokens":
+        if (!manager || !activeTenant) return note("Only a workspace owner or admin can manage service tokens.");
+        return <ServiceTokens key={activeTenant.id} session={session} onAuthFailure={onAuthFailure} />;
+      case "activity":
+        if (!manager || !activeTenant) return note("Only a workspace owner or admin can see the activity log.");
+        return <ActivityLog key={activeTenant.id} session={session} scope="workspace" tenantId={activeTenant.id} title="Workspace activity" />;
+      case "sessions":
+        return <Sessions session={session} onAuthFailure={onAuthFailure} />;
+      case "server-users":
+        return serverAdmin ? <ServerUsers session={session} onAuthFailure={onAuthFailure} /> : note("Only a server admin can see this.");
+      case "server-invites":
+        return serverAdmin ? <ServerInvites session={session} tenants={tenants} onAuthFailure={onAuthFailure} /> : note("Only a server admin can see this.");
+      case "server-activity":
+        return serverAdmin
+          ? <ActivityLog session={session} scope="instance" title="Server activity" description="Sign-ins, access changes, invites and secret reads across the whole server." />
+          : note("Only a server admin can see this.");
+      case "settings":
+        return (
+          <GeneralSettings
+            session={session}
+            activeTenant={activeTenant}
+            busy={busy}
+            onStatus={setStatus}
+            onError={setError}
+            onBusy={setBusy}
+            onAuthFailure={onAuthFailure}
+            onOrgCreated={async (tenantId) => {
+              await refreshTenants();
+              await onSwitchTenant(tenantId);
+            }}
+            onOrgDeleted={async () => {
+              const list = await refreshTenants();
+              const personal = list.find((t) => t.kind === "personal")?.id ?? session.personalTenantId;
+              await onSwitchTenant(personal);
+              setPage("projects");
+            }}
+          />
+        );
+      default:
+        return <Page title="Not found">{note("There is no such page.")}</Page>;
+    }
+  }
+
   return (
     <div className="flex h-dvh overflow-hidden bg-background">
       {sidebarOpen && (
@@ -675,11 +743,14 @@ export function VaultApp({ session, onLock, onSignOut, onSessionUpdate, onAuthFa
         projects={projects}
         envs={projectEnvs.envs}
         isAdmin={session.role === "admin"}
+        isOrg={tenants.find((t) => t.id === session.activeTenantId)?.kind === "org"}
+        isManager={activeTenant?.role === "owner" || activeTenant?.role === "admin"}
         onOpen={projectEnvs.prefetch}
         onOpenEnv={onOpenEnv}
         onNavigate={(id) => {
           setPage(id);
-          if (id === "settings") void refreshMembers();
+          setRouteId(null);
+          if (id === "users") void refreshMembers();
         }}
       />
       <Sidebar
@@ -705,8 +776,9 @@ export function VaultApp({ session, onLock, onSignOut, onSessionUpdate, onAuthFa
         }}
         onNavigate={(id) => {
           setPage(id);
-          if (id === "settings") void refreshMembers();
-          else setSidebarOpen(false);
+          setRouteId(null);
+          if (id === "users") void refreshMembers();
+          if (id !== "settings") setSidebarOpen(false);
         }}
         onSwitchTenant={(id) => void onSwitchTenant(id)}
         onNeedEnvs={projectEnvs.ensureLoaded}
@@ -744,45 +816,16 @@ export function VaultApp({ session, onLock, onSignOut, onSessionUpdate, onAuthFa
         onError={setError}
       />
 
-      {error && page === "settings" && (
+      {error && page !== "projects" && (
         <div className="px-4 pt-4">
-          <Alert variant="destructive" className="mx-auto max-w-3xl">
+          <Alert variant="destructive">
             <AlertDescription>{error}</AlertDescription>
           </Alert>
         </div>
       )}
 
-      {page === "admin" && session.role === "admin" ? (
-        <div className="flex-1 overflow-y-auto">
-          <AdminPage session={session} tenants={tenants} onAuthFailure={onAuthFailure} />
-        </div>
-      ) : page === "settings" ? (
-        <div className="flex-1 overflow-y-auto">
-        <TenantSettings
-          session={session}
-          activeTenant={activeTenant}
-          members={members}
-          canInvite={canInvite}
-          busy={busy}
-          onMembersChange={setMembers}
-          onStatus={setStatus}
-          onError={setError}
-          onBusy={setBusy}
-          onAuthFailure={onAuthFailure}
-          listMembers={() => refreshMembers()}
-          onOrgCreated={async (tenantId) => {
-            await refreshTenants();
-            await onSwitchTenant(tenantId);
-          }}
-          onOrgDeleted={async () => {
-            const list = await refreshTenants();
-            const personal =
-              list.find((t) => t.kind === "personal")?.id ?? session.personalTenantId;
-            await onSwitchTenant(personal);
-            setPage("projects");
-          }}
-        />
-        </div>
+      {page !== "projects" ? (
+        <div className="min-h-0 flex-1 overflow-y-auto">{settingsPage()}</div>
       ) : (
         <div className="flex min-h-0 flex-1">
           <section className="flex min-h-0 min-w-0 flex-1 flex-col">

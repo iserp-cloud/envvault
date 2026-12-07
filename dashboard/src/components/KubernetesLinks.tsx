@@ -26,6 +26,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { isUnauthorized } from "@/lib/auth-errors";
 import { formatDate } from "@/lib/env-rows";
 import { useConfirm } from "@/components/ConfirmDialog";
+import { ItemList } from "@/components/ui/item-list";
 
 type Props = {
   session: Session;
@@ -650,7 +651,7 @@ function LinkList({
   readOnly?: boolean;
 }) {
   return (
-    <ul className="divide-y rounded-lg border">
+    <ItemList>
       {links.map((l) => {
         const ok = l.status === "Synced" || l.status === "Pushed";
         return (
@@ -701,6 +702,6 @@ function LinkList({
           </li>
         );
       })}
-    </ul>
+    </ItemList>
   );
 }

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { ChevronsUpDown, FoldVertical, UnfoldVertical, Folder, Lock, LogOut, Settings, ShieldCheck } from "lucide-react";
+import { ChevronRight, ChevronsUpDown, FoldVertical, UnfoldVertical, Lock, LogOut, Settings } from "lucide-react";
 import type { EnvMeta, ProjectMeta, Session, TenantMeta } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Fingerprint } from "@/components/Fingerprint";
@@ -16,10 +16,12 @@ import {
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useResizableWidth } from "@/hooks/useResizableWidth";
 import type { AppPage } from "@/lib/route";
+import { settingsMenu } from "@/lib/settings-menu";
 import { filterTree } from "@/lib/tree-filter";
 import { cn } from "@/lib/utils";
 import { NewProjectDialog } from "./NewProjectDialog";
 import { ProjectTree } from "./ProjectTree";
+import { SettingsNav } from "./SettingsNav";
 import { SidebarFilter } from "./SidebarFilter";
 import { SidebarResizeHandle } from "./SidebarResizeHandle";
 
@@ -134,6 +136,16 @@ export function Sidebar(props: Props) {
     });
   }
 
+  // Projects is the daily work. Everything that manages the workspace, the server or your account has its own
+  // sidebar, so the two never share one list.
+  const activeTenant = tenants.find((t) => t.id === session.activeTenantId);
+  const sections = settingsMenu({
+    isOrg: activeTenant?.kind === "org",
+    isManager: activeTenant?.role === "owner" || activeTenant?.role === "admin",
+    isServerAdmin: session.role === "admin",
+  });
+  const inSettings = page !== "projects";
+
   return (
     <aside
       style={{ ["--sidebar-w" as string]: `${width}px` }}
@@ -168,65 +180,50 @@ export function Sidebar(props: Props) {
         </Select>
       </div>
 
-      <nav className="space-y-0.5 px-3">
-        {(
-          [
-            ["projects", "Projects", Folder],
-            ["settings", "Settings", Settings],
-            ...(session.role === "admin" ? [["admin", "Administration", ShieldCheck] as const] : []),
-          ] as const
-        ).map(([id, label, Icon]) => (
-          <button
-            key={id}
-            type="button"
-            onClick={() => props.onNavigate(id)}
-            className={cn(
-              "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm font-medium transition-colors",
-              page === id
-                ? "bg-accent text-accent-foreground"
-                : "text-muted-foreground hover:bg-muted hover:text-foreground",
-            )}
-          >
-            <Icon className="size-4" />
-            {label}
-          </button>
-        ))}
-      </nav>
-
-      <div className="mt-4 flex min-h-0 flex-1 flex-col">
-        {page === "projects" && (
-          <>
-            <div className="flex items-center justify-between px-5 pb-2">
-              <h2 className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Projects</h2>
-              <div className="flex items-center gap-0.5">
-                <span className="mr-1 text-[11px] tabular-nums text-muted-foreground">{projects.length}</span>
-                <Button variant="ghost" size="icon" className="size-6" tooltip="Expand all" onClick={expandAll} disabled={projects.length === 0}>
-                  <UnfoldVertical className="size-3.5" />
-                </Button>
-                <Button variant="ghost" size="icon" className="size-6" tooltip="Collapse all" onClick={() => setExpanded(new Set())} disabled={projects.length === 0}>
-                  <FoldVertical className="size-3.5" />
-                </Button>
-              </div>
-            </div>
-            <SidebarFilter value={query} onChange={setQuery} wantFocus={wantFilterFocus} onFocused={() => setWantFilterFocus(false)} onCreate={props.canCreateProject ? () => setCreating(true) : undefined} />
-            <div className="flex-1 overflow-y-auto px-3 pb-3">
-              <ProjectTree
-                rows={rows}
-                query={query}
-                totalProjects={projects.length}
-                selectedProject={selectedProject}
-                selectedEnv={selectedEnv}
-                expanded={expanded}
-                loading={props.envLoading}
-                errors={props.envErrors}
-                onToggle={toggle}
-                onOpenEnv={props.onOpenEnv}
-                onClearFilter={() => setQuery("")}
-              />
-            </div>
-          </>
-        )}
+      {inSettings ? (
+        <SettingsNav sections={sections} page={page} onNavigate={props.onNavigate} />
+      ) : (
+        <>
+      <div className="mt-2 flex min-h-0 flex-1 flex-col">
+        <div className="flex items-center justify-between px-5 pb-2">
+          <h2 className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Projects</h2>
+          <div className="flex items-center gap-0.5">
+            <span className="mr-1 text-[11px] tabular-nums text-muted-foreground">{projects.length}</span>
+            <Button variant="ghost" size="icon" className="size-6" tooltip="Expand all" onClick={expandAll} disabled={projects.length === 0}>
+              <UnfoldVertical className="size-3.5" />
+            </Button>
+            <Button variant="ghost" size="icon" className="size-6" tooltip="Collapse all" onClick={() => setExpanded(new Set())} disabled={projects.length === 0}>
+              <FoldVertical className="size-3.5" />
+            </Button>
+          </div>
+        </div>
+        <SidebarFilter value={query} onChange={setQuery} wantFocus={wantFilterFocus} onFocused={() => setWantFilterFocus(false)} onCreate={props.canCreateProject ? () => setCreating(true) : undefined} />
+        <div className="flex-1 overflow-y-auto px-3 pb-3">
+          <ProjectTree
+            rows={rows}
+            query={query}
+            totalProjects={projects.length}
+            selectedProject={selectedProject}
+            selectedEnv={selectedEnv}
+            expanded={expanded}
+            loading={props.envLoading}
+            errors={props.envErrors}
+            onToggle={toggle}
+            onOpenEnv={props.onOpenEnv}
+            onClearFilter={() => setQuery("")}
+          />
+        </div>
       </div>
+
+          <div className="shrink-0 border-t p-3">
+            <button type="button" onClick={() => props.onNavigate("settings")} className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground">
+              <Settings className="size-4" />
+              Workspace settings
+              <ChevronRight className="ml-auto size-4" />
+            </button>
+          </div>
+        </>
+      )}
 
       <div className="shrink-0 border-t p-3">
         <DropdownMenu>

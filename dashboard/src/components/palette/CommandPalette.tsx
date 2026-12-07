@@ -5,11 +5,16 @@ import type { EnvMeta, ProjectMeta } from "@/api";
 import type { AppPage } from "@/lib/route";
 import { searchPalette, type PaletteItem } from "@/lib/palette-search";
 import { cn } from "@/lib/utils";
+import { settingsMenu } from "@/lib/settings-menu";
 
 type Props = {
   projects: ProjectMeta[];
   envs: ReadonlyMap<string, EnvMeta[]>;
   isAdmin: boolean;
+  /** Groups and Users exist only in an organization. */
+  isOrg: boolean;
+  /** Owner or admin of the workspace: tokens and the activity log. */
+  isManager: boolean;
   /** Called when the palette opens, so every project's environments can be searched. */
   onOpen: (projects: string[]) => void;
   onOpenEnv: (project: string, env: string) => void;
@@ -19,7 +24,7 @@ type Props = {
 const ICON = { page: Settings, project: Folder, env: Layers } as const;
 
 /** ⌘/Ctrl+P: jump to any project, environment or page by typing part of its name. */
-export function CommandPalette({ projects, envs, isAdmin, onOpen, onOpenEnv, onNavigate }: Props) {
+export function CommandPalette({ projects, envs, isAdmin, isOrg, isManager, onOpen, onOpenEnv, onNavigate }: Props) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
@@ -47,8 +52,10 @@ export function CommandPalette({ projects, envs, isAdmin, onOpen, onOpenEnv, onN
   }, [open]);
 
   const items = useMemo<PaletteItem[]>(() => {
-    const all: PaletteItem[] = [{ id: "page:projects", kind: "page", label: "Projects", page: "projects" }, { id: "page:settings", kind: "page", label: "Settings", page: "settings" }];
-    if (isAdmin) all.push({ id: "page:admin", kind: "page", label: "Administration", page: "admin" });
+    const all: PaletteItem[] = [{ id: "page:projects", kind: "page", label: "Projects", page: "projects" }];
+    for (const { title, items } of settingsMenu({ isOrg, isManager, isServerAdmin: isAdmin })) {
+      for (const i of items) all.push({ id: `page:${i.page}`, kind: "page", label: title === "Server" ? `Server ${i.label.toLowerCase()}` : i.label, page: i.page });
+    }
     for (const p of projects) {
       all.push({ id: `project:${p.name}`, kind: "project", label: p.name, project: p.name });
       for (const e of envs.get(p.name) ?? []) {
@@ -56,7 +63,7 @@ export function CommandPalette({ projects, envs, isAdmin, onOpen, onOpenEnv, onN
       }
     }
     return all;
-  }, [projects, envs, isAdmin]);
+  }, [projects, envs, isAdmin, isOrg, isManager]);
 
   const results = useMemo(() => searchPalette(items, query), [items, query]);
   const current = Math.min(active, Math.max(results.length - 1, 0));
@@ -119,7 +126,7 @@ export function CommandPalette({ projects, envs, isAdmin, onOpen, onOpenEnv, onN
               </li>
             ) : (
               results.map((item, i) => {
-                const Icon = item.page === "admin" ? ShieldCheck : ICON[item.kind];
+                const Icon = item.page?.startsWith("server-") ? ShieldCheck : ICON[item.kind];
                 return (
                   <li
                     key={item.id}

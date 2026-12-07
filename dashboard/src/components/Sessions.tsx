@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useState } from "react";
-import { Laptop } from "lucide-react";
 import {
   listSessions,
   revokeOtherSessions,
@@ -9,9 +8,10 @@ import {
 } from "@/api";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { isUnauthorized } from "@/lib/auth-errors";
 import { formatDate } from "@/lib/env-rows";
+import { ListSurface } from "@/components/ui/item-list";
+import { Page } from "@/components/layout/Page";
 
 type Props = { session: Session; onAuthFailure: () => void };
 
@@ -59,20 +59,9 @@ export function Sessions({ session, onAuthFailure }: Props) {
   const others = rows.filter((r) => !r.current).length;
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2 text-base">
-          <Laptop className="size-4" />
-          Signed-in devices
-        </CardTitle>
-        <CardDescription>
-          Places your account is signed in. Revoke anything you don&apos;t recognise — then change
-          your password.
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-3">
+    <Page title="Sessions" description="Places your account is signed in. Revoke anything you don't recognise, then change your password.">
         {error && <p className="text-sm text-destructive">{error}</p>}
-        <ul className="divide-y rounded-lg border">
+        <ListSurface>
           {rows.map((r) => (
             <li key={r.id} className="flex flex-wrap items-center gap-3 px-4 py-3">
               <div className="min-w-0 flex-1">
@@ -96,13 +85,12 @@ export function Sessions({ session, onAuthFailure }: Props) {
               )}
             </li>
           ))}
-        </ul>
+        </ListSurface>
         {others > 0 && (
-          <Button variant="outline" size="sm" disabled={busy} onClick={() => void run(() => revokeOtherSessions(session))}>
+          <Button className="w-fit" variant="outline" size="sm" disabled={busy} onClick={() => void run(() => revokeOtherSessions(session))}>
             Sign out all other devices
           </Button>
         )}
-      </CardContent>
-    </Card>
+    </Page>
   );
 }

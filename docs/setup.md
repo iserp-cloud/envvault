@@ -42,7 +42,7 @@ pnpm serve
 ```
 
 1. Open the dashboard — you land on **Sign in**.
-2. Create the first account — it becomes the **administrator**. Then add people from **Administration → Invite someone** (single-use, expiring links). Signup mode is controlled by `ENVVAULT_SIGNUP`.
+2. Create the first account — it becomes the **administrator**. Then add people from **Workspace settings → Server → Invites** (single-use, expiring links). Signup mode is controlled by `ENVVAULT_SIGNUP`.
 3. Point the CLI at the hub:
 
 ```bash

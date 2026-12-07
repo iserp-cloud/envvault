@@ -31,6 +31,7 @@ import {
   hasCap,
   type AclCap,
   type KdfParams,
+  type GroupPermissions,
   type PinCheck,
   type SealedBox,
   validateNewPassword,
@@ -197,7 +198,24 @@ type AuthResult = {
   role: Role;
 };
 
+export type AccessGroupDto = { id: string; name: string; permissions: GroupPermissions; members: string[] };
+export type AccessOverviewDto = Array<{
+  project: string;
+  name: string;
+  keyVersion: number;
+  rotatePending: boolean;
+  callerLevel: Level;
+  callerCaps: AclCap[];
+  acl: Array<{ username: string; level: Level; caps: AclCap[]; direct: { level: Level; caps: AclCap[] } | null }>;
+}>;
+
 type DashboardClient = {
+  groups: {
+    list: (input: { tenantId: string }) => Promise<AccessGroupDto[]>;
+    save: (input: { tenantId: string; id?: string; name: string; permissions: GroupPermissions; members: string[] }) => Promise<AccessGroupDto>;
+    delete: (input: { tenantId: string; id: string }) => Promise<{ ok: true }>;
+  };
+  access: { overview: (input: { tenantId: string }) => Promise<AccessOverviewDto> };
   status: () => Promise<{
     initialized: boolean;
     signupMode: SignupMode;
@@ -377,7 +395,7 @@ type DashboardClient = {
       ) => Promise<Array<{ id: string; version: number; payload: SealedBox }>>;
     };
     grantAccess: (
-      input: EnvLocation & { username: string; level: Level; caps?: AclCap[]; wrappedEnvDek: string; keyVersion: number },
+      input: EnvLocation & { username: string; level: Level; caps?: AclCap[]; wrappedEnvDek: string; keyVersion: number; viaGroup?: boolean },
     ) => Promise<{ ok: true }>;
     listAccess: (input: EnvLocation) => Promise<AccessEntry[]>;
   };
@@ -1020,9 +1038,12 @@ export async function grantEnvironmentAccess(
   envDek: string,
   keyVersion: number,
   caps: AclCap[] = [],
+  /** Applying access groups: the server keeps track of what was granted directly. */
+  viaGroup = false,
 ): Promise<void> {
   await call(async () => {
     await createClient(s).environments.grantAccess({
+      viaGroup,
       tenantId: s.activeTenantId,
       project,
       name: envName,
@@ -1425,3 +1446,11 @@ export const setLinkAdopt = (s: Session, id: string, adopt: boolean) =>
 
 export const unlinkEnvironment = (s: Session, id: string) =>
   call(() => createClient(s).k8s.links.delete({ tenantId: s.activeTenantId, id }));
+
+// ── access groups ──────────────────────────────────────────────────────────
+
+export const listAccessGroups = (s: Session) => call(() => createClient(s).groups.list({ tenantId: s.activeTenantId }));
+export const saveAccessGroup = (s: Session, g: { id?: string; name: string; permissions: GroupPermissions; members: string[] }) =>
+  call(() => createClient(s).groups.save({ tenantId: s.activeTenantId, ...g }));
+export const deleteAccessGroup = (s: Session, id: string) => call(() => createClient(s).groups.delete({ tenantId: s.activeTenantId, id }));
+export const accessOverview = (s: Session) => call(() => createClient(s).access.overview({ tenantId: s.activeTenantId }));

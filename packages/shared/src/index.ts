@@ -9,3 +9,4 @@ export * from "./access.js";
 export * from "./env-diff.js";
 export * from "./redact.js";
 export * from "./rotation.js";
+export * from "./group-permissions.js";

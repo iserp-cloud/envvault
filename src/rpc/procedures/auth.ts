@@ -24,7 +24,6 @@ import {
   dbOf,
   requireHuman,
   reqMeta,
-  requireUsername,
   sessionFields,
 } from "../base.js";
 import { signupMode } from "../../security.js";
@@ -323,7 +322,7 @@ export const sessionsRevokeOthers = authed.handler(async ({ context }) => {
 export const usersResolve = authed
   .input(z.object({ username: z.string().trim().min(1) }))
   .handler(async ({ input, context }) => {
-    requireUsername((context as AuthedContext).auth);
+    requireHuman((context as AuthedContext).auth);
     const user = await getUser(dbOf(context), input.username.trim().toLowerCase());
     if (!user || user.status !== "active") {
       throw new ORPCError("NOT_FOUND", { message: "User not found" });

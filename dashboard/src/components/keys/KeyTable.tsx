@@ -4,6 +4,7 @@ import type { EnvRow } from "@/lib/env-rows";
 import { displayItems, type KeyStatuses } from "@/lib/key-status";
 import type { StatusFilter } from "./KeyToolbar";
 import { KeyRow, RemovedRow } from "./KeyRow";
+import { Surface } from "@/components/ui/card";
 
 type Props = {
   rows: EnvRow[];
@@ -46,7 +47,7 @@ export function KeyTable({ rows, statuses, group, search, status, canWrite, grou
   const total = rows.length + statuses.removed.length;
 
   return (
-    <div className="overflow-hidden rounded-xl border bg-card shadow-xs">
+    <Surface className="overflow-hidden">
       <div className="hidden grid-cols-[minmax(8rem,1fr)_minmax(12rem,2fr)_7rem_auto] gap-2 border-b bg-muted/50 px-4 py-2.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground sm:grid">
         <span>Key</span>
         <span>Value</span>
@@ -86,6 +87,6 @@ export function KeyTable({ rows, statuses, group, search, status, canWrite, grou
           )
         )
       )}
-    </div>
+    </Surface>
   );
 }

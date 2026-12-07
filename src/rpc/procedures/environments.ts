@@ -1,3 +1,4 @@
+import { directAfterGrant } from "../../db/direct-grant.js";
 import { deleteK8sLinksForEnv } from "../../db/k8s.js";
 import { publishEnvChange } from "../../k8s/watch.js";
 import { ORPCError } from "@orpc/server";
@@ -271,6 +272,8 @@ export const environmentsGrantAccess = authed
       wrappedEnvDek: z.string().min(1).max(4000),
       /** The key generation `wrappedEnvDek` was made from (from `environments.list`); stale ones are refused. */
       keyVersion: z.number().int().min(1),
+      /** Set when applying access groups, so what was granted directly is remembered. */
+      viaGroup: z.boolean().default(false),
     }),
   )
   .handler(async ({ input, context }) => {
@@ -329,6 +332,7 @@ export const environmentsGrantAccess = authed
         username: target,
         wrapped_env_dek: input.wrappedEnvDek,
       });
+      const held = await getEnvironmentAcl(trx, input.tenantId, input.project, envName, target);
       await upsertEnvironmentAcl(trx, {
         tenant_id: input.tenantId,
         project_name: input.project,
@@ -336,6 +340,7 @@ export const environmentsGrantAccess = authed
         username: target,
         level: grant.level,
         caps: grant.caps.join(","),
+        direct: directAfterGrant(held, input.viaGroup),
       });
     });
     await recordAudit(context, { actor, action: "env.grant", tenantId: input.tenantId, target: `${input.project}/${envName}`, detail: `${target}: ${describeAccess(grant.level, grant.caps)}` });

@@ -55,7 +55,7 @@ flowchart LR
 | Kind | How created | Sharing |
 |---|---|---|
 | **Personal** | Automatic on signup (`slug` = username) | Solo; invites disabled |
-| **Organization** | Settings → Create organization | Invite by username; unique `slug` |
+| **Organization** | Workspace settings → General → Create organization | Invite by username; unique `slug` |
 
 Users and org slugs share one global namespace (case-insensitive). Soft cap: **10** orgs owned per user.
 

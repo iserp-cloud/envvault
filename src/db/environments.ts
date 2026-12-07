@@ -586,6 +586,7 @@ export async function upsertEnvironmentAcl(
       oc.columns(["tenant_id", "project_name", "env_name", "username"]).doUpdateSet({
         level: row.level,
         caps: row.caps,
+        direct: row.direct ?? null,
       }),
     )
     .execute();

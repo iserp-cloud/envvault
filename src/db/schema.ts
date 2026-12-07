@@ -15,6 +15,7 @@ export interface Database {
   environment_acl: EnvironmentAclTable;
   k8s_links: K8sLinksTable;
   k8s_clusters: K8sClustersTable;
+  access_groups: AccessGroupsTable;
 }
 
 export interface SettingsTable {
@@ -172,6 +173,8 @@ export interface EnvironmentAclTable {
   level: "read" | "write" | "manage";
   /** Comma list of extra capabilities (delete, share, rotate); empty for manage, which has them all. */
   caps: string;
+  /** Which part was granted directly rather than by an access group (see `db/direct-grant.ts`). */
+  direct?: string | null;
 }
 
 export type UserRow = UsersTable;
@@ -231,3 +234,15 @@ export interface K8sClustersTable {
 
 export type K8sLinkRow = K8sLinksTable;
 export type K8sClusterRow = K8sClustersTable;
+
+/** A named set of per-environment permissions and the people who hold them. JSON text keeps it portable. */
+export interface AccessGroupsTable {
+  id: string;
+  tenant_id: string;
+  name: string;
+  /** JSON: { project: { environment: ["read","update","delete"] } } */
+  permissions: string;
+  /** JSON: ["username", ...] */
+  members: string;
+  updated_at: string;
+}

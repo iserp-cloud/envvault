@@ -1,17 +1,17 @@
 import * as React from "react";
 import { cn } from "@/lib/utils";
 
+/**
+ * The one raised area of the dashboard. Cards, tables, lists and panels are all this, so none of them can end up
+ * the colour of the page behind it, or with a corner of its own.
+ */
+function Surface({ className, ...props }: React.ComponentProps<"div">) {
+  return <div data-slot="surface" className={cn("rounded-xl border bg-card text-card-foreground shadow-xs", className)} {...props} />;
+}
+
+/** A surface with a header and padded content. */
 function Card({ className, ...props }: React.ComponentProps<"div">) {
-  return (
-    <div
-      data-slot="card"
-      className={cn(
-        "bg-card text-card-foreground flex flex-col gap-4 rounded-xl border py-6 shadow-[0_1px_2px_rgb(0_0_0/0.04),0_8px_24px_-12px_rgb(0_0_0/0.12)]",
-        className,
-      )}
-      {...props}
-    />
-  );
+  return <Surface data-slot="card" className={cn("flex flex-col gap-4 py-5", className)} {...props} />;
 }
 
 function CardHeader({ className, ...props }: React.ComponentProps<"div">) {
@@ -28,7 +28,7 @@ function CardTitle({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="card-title"
-      className={cn("text-lg font-semibold leading-none tracking-tight", className)}
+      className={cn("text-base font-semibold leading-none tracking-tight", className)}
       {...props}
     />
   );
@@ -58,4 +58,4 @@ function CardFooter({ className, ...props }: React.ComponentProps<"div">) {
   );
 }
 
-export { Card, CardHeader, CardFooter, CardTitle, CardDescription, CardContent };
+export { Surface, Card, CardHeader, CardFooter, CardTitle, CardDescription, CardContent };
