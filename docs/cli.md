@@ -339,8 +339,9 @@ Access to an environment is a level, **read** or **write**, plus optional permis
 | **delete** | delete the environment or its saved versions (and the project, if held on every environment) |
 | **share** | grant access to others and see who has it |
 | **rotate** | re-key the environment and revoke people |
+| **kubernetes** | link the environment to a cluster, which gives a cluster token (nobody else) its key |
 
-`manager` is the preset with all three. A plain **write** user can save and restore but can't delete, share or re-key.
+`manager` is the preset with all four. A plain **write** user can save and restore but can't delete, share, re-key or link to a cluster.
 
 ```bash
 envvault access list -p my-app -e prod

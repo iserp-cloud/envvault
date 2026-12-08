@@ -36,7 +36,7 @@ import {
   type TenantMember,
   type TenantMeta,
 } from "@/api";
-import { cleanLabels, describeAccess, hasCap, validateGroupName } from "@envvault/shared";
+import { cleanLabels, describeAccess, hasCap, levelAtLeast, validateGroupName } from "@envvault/shared";
 import { useEnvEditor } from "@/hooks/useEnvEditor";
 import { ChangeSummary } from "@/components/keys/ChangeSummary";
 import { ImportPanel } from "@/components/keys/ImportPanel";
@@ -174,6 +174,7 @@ export function VaultApp({ session, onLock, onSignOut, onSessionUpdate, onAuthFa
   const canWrite = accessLevel === "write" || accessLevel === "manage";
   const canShareEnv = hasCap(accessLevel, accessCaps, "share");
   const canRotateEnv = hasCap(accessLevel, accessCaps, "rotate");
+  const canLinkEnv = hasCap(accessLevel, accessCaps, "kubernetes");
   const canRemoveFromEnv = hasCap(accessLevel, accessCaps, "delete");
   /** The access pane is for anyone who may share or re-key; each action inside checks its own. */
   const canManageEnv = canShareEnv || canRotateEnv;
@@ -944,7 +945,7 @@ export function VaultApp({ session, onLock, onSignOut, onSessionUpdate, onAuthFa
                         <History />
                       </Button>
                     )}
-                    {selectedEnv && envDek && canShareEnv && (
+                    {selectedEnv && envDek && canLinkEnv && (
                       <Button
                         variant={projectPane === "kubernetes" ? "secondary" : "outline"}
                         size="icon"
@@ -1042,14 +1043,16 @@ export function VaultApp({ session, onLock, onSignOut, onSessionUpdate, onAuthFa
                       onError={setError}
                       onAuthFailure={onAuthFailure}
                     />
-                  ) : projectPane === "kubernetes" && canShareEnv && envDek && selectedEnv ? (
+                  ) : projectPane === "kubernetes" && canLinkEnv && envDek && selectedEnv ? (
                     <KubernetesLinks
                       session={session}
                       projectName={selected}
                       environmentName={selectedEnv}
                       envDek={envDek}
                       keyVersion={environments.find((e) => e.name === selectedEnv)?.keyVersion ?? 0}
-                      canShare={canShareEnv}
+                      canLink={canLinkEnv}
+                      canWrite={levelAtLeast(accessLevel, "write")}
+                      isManager={activeTenant?.role === "owner" || activeTenant?.role === "admin"}
                       onStatus={setStatus}
                       onAuthFailure={onAuthFailure}
                     />

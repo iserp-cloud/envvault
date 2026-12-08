@@ -3,13 +3,14 @@
  *
  * `read` decrypts, `write` also saves and restores. The capabilities are separate powers a
  * grant can carry on top of either: `delete` (the environment, its versions), `share` (grant
- * access, see who has it) and `rotate` (re-key and revoke). `manage` is the preset that holds
+ * access, see who has it), `rotate` (re-key and revoke) and `kubernetes` (link it to a cluster,
+ * which includes handing the key to a cluster token, but to nobody else). `manage` is the preset that holds
  * every capability, so a stored `manage` grant never lists them.
  */
 export const ACL_LEVELS = ["read", "write", "manage"] as const;
 export type AclLevel = (typeof ACL_LEVELS)[number];
 
-export const ACL_CAPS = ["delete", "share", "rotate"] as const;
+export const ACL_CAPS = ["delete", "share", "rotate", "kubernetes"] as const;
 export type AclCap = (typeof ACL_CAPS)[number];
 
 const LEVEL_ORDER: Record<AclLevel, number> = { read: 1, write: 2, manage: 3 };
@@ -64,6 +65,7 @@ export const CAP_LABELS: Record<AclCap, string> = {
   delete: "Delete",
   share: "Share",
   rotate: "Rotate keys",
+  kubernetes: "Kubernetes",
 };
 
 /** "write", "write + delete", "manager" — for badges and the access list. */

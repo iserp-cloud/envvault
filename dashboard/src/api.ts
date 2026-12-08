@@ -395,7 +395,7 @@ type DashboardClient = {
       ) => Promise<Array<{ id: string; version: number; payload: SealedBox }>>;
     };
     grantAccess: (
-      input: EnvLocation & { username: string; level: Level; caps?: AclCap[]; wrappedEnvDek: string; keyVersion: number; viaGroup?: boolean },
+      input: EnvLocation & { username: string; level: Level; caps?: AclCap[]; wrappedEnvDek: string; keyVersion: number; viaGroup?: boolean; capsComplete?: boolean },
     ) => Promise<{ ok: true }>;
     listAccess: (input: EnvLocation) => Promise<AccessEntry[]>;
   };
@@ -1044,6 +1044,7 @@ export async function grantEnvironmentAccess(
   await call(async () => {
     await createClient(s).environments.grantAccess({
       viaGroup,
+      capsComplete: true,
       tenantId: s.activeTenantId,
       project,
       name: envName,

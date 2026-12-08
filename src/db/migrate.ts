@@ -1,16 +1,45 @@
+import { parseCaps } from "@envvault/shared";
 import { type Kysely, sql } from "kysely";
 import type { Database as DbSchema } from "./schema.js";
 import { getSetting, setSetting } from "./settings.js";
 
 /** Bump when the schema below changes. Skips DDL when current. */
-export const SCHEMA_VERSION = "zk-6.1";
+export const SCHEMA_VERSION = "zk-6.2";
 
 export async function ensureSchema(db: Kysely<DbSchema>): Promise<void> {
   await ensureSchemaCore(db);
   await ensureK8sTables(db);
   await ensureAccessGroupTables(db);
+  await giveSharersKubernetes(db);
   // Recorded last, so a database where a step failed still reports a pending migration.
   if ((await getSetting(db, "schema_version")) !== SCHEMA_VERSION) await setSetting(db, "schema_version", SCHEMA_VERSION);
+}
+
+/**
+ * Linking to Kubernetes used to come with `share`; it is now its own capability, so everyone who could link
+ * keeps it. Done once, marked apart from the schema version: a rollback and a second upgrade must not give it
+ * back to someone it has since been taken from.
+ */
+async function giveSharersKubernetes(db: Kysely<DbSchema>): Promise<void> {
+  if ((await getSetting(db, "kubernetes_cap")) === "given") return;
+  const add = (caps: string) => {
+    const held = parseCaps(caps);
+    return (held.includes("share") ? parseCaps([...held, "kubernetes"]) : held).join(",");
+  };
+  const rows = await db.selectFrom("environment_acl").selectAll().where("level", "!=", "manage").where("caps", "like", "%share%").execute();
+  for (const row of rows) {
+    // `direct` is "level:caps" when a group has added to a grant; the direct part gets it too.
+    const [level, caps] = row.direct ? row.direct.split(":") : [];
+    await db
+      .updateTable("environment_acl")
+      .set({ caps: add(row.caps), direct: row.direct ? `${level}:${add(caps ?? "")}` : row.direct })
+      .where("tenant_id", "=", row.tenant_id)
+      .where("project_name", "=", row.project_name)
+      .where("env_name", "=", row.env_name)
+      .where("username", "=", row.username)
+      .execute();
+  }
+  await setSetting(db, "kubernetes_cap", "given");
 }
 
 /** Access groups: a new table, added to a database already at the current version. */

@@ -137,6 +137,7 @@ export async function hubGrantAccess(
     username: prepared.username,
     level,
     caps,
+    capsComplete: true,
     wrappedEnvDek: await wrapSecretForPublicKey(resolved.envDek, prepared.publicKey),
     keyVersion: resolved.keyVersion,
   });

@@ -34,7 +34,11 @@ type Props = {
   environmentName: string;
   envDek: string;
   keyVersion: number;
-  canShare: boolean;
+  canLink: boolean;
+  /** Needed for Secret → Vault, which writes into the environment. */
+  canWrite: boolean;
+  /** Owners and admins connect clusters and renew their tokens. */
+  isManager: boolean;
   onStatus: (message: string | null) => void;
   onAuthFailure: () => void;
 };
@@ -90,7 +94,7 @@ function CopyBlock({ text, label }: { text: string; label: string }) {
 }
 
 /** Link this environment to a Kubernetes Secret, in either direction, from the dashboard. */
-export function KubernetesLinks({ session, projectName, environmentName, envDek, keyVersion, canShare, onStatus, onAuthFailure }: Props) {
+export function KubernetesLinks({ session, projectName, environmentName, envDek, keyVersion, canLink, canWrite, isManager, onStatus, onAuthFailure }: Props) {
   const confirm = useConfirm();
   const [clusters, setClusters] = useState<K8sCluster[] | null>(null);
   const [links, setLinks] = useState<K8sLink[]>([]);
@@ -326,12 +330,12 @@ export function KubernetesLinks({ session, projectName, environmentName, envDek,
     }
   }
 
-  if (!canShare) {
+  if (!canLink) {
     return (
       <Card>
         <CardHeader>
           <CardTitle className="text-base">Kubernetes</CardTitle>
-          <CardDescription>You need permission to share this environment to link it to a cluster.</CardDescription>
+          <CardDescription>You need the Kubernetes permission on this environment to link it to a cluster.</CardDescription>
         </CardHeader>
         {links.length > 0 && (
           <CardContent>
@@ -358,18 +362,22 @@ export function KubernetesLinks({ session, projectName, environmentName, envDek,
           {expired(c) ? (
             <>
               <Badge variant="destructive">Token expired</Badge>
-              <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void onReplace(c)}>
-                Replace token
-              </Button>
+              {isManager && (
+                <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void onReplace(c)}>
+                  Replace token
+                </Button>
+              )}
             </>
           ) : (
             soon(c) &&
             c.expiresAt && (
               <>
                 <Badge variant="destructive">Token expires {formatDate(c.expiresAt)}</Badge>
-                <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void onExtend(c)}>
-                  Extend a year
-                </Button>
+                {isManager && (
+                  <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void onExtend(c)}>
+                    Extend a year
+                  </Button>
+                )}
               </>
             )
           )}
@@ -386,7 +394,16 @@ export function KubernetesLinks({ session, projectName, environmentName, envDek,
         </Alert>
       )}
 
-      {clusters !== null && clusters.length === 0 && !created && (
+      {clusters !== null && clusters.length === 0 && !created && !isManager && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">No cluster connected yet</CardTitle>
+            <CardDescription>Ask a workspace owner or admin to connect a cluster. You can then link this environment to it.</CardDescription>
+          </CardHeader>
+        </Card>
+      )}
+
+      {clusters !== null && clusters.length === 0 && !created && isManager && (
         <Card>
           <CardHeader>
             <CardTitle className="text-base">Connect a cluster</CardTitle>
@@ -496,8 +513,10 @@ export function KubernetesLinks({ session, projectName, environmentName, envDek,
                         role="radio"
                         aria-checked={direction === "push"}
                         variant={direction === "push" ? "secondary" : "outline"}
-                        disabled={!!pushLink}
-                        title={pushLink ? `Already receiving from ${pushLink.namespace}/${pushLink.secretName}` : undefined}
+                        disabled={!!pushLink || !canWrite}
+                        title={
+                          !canWrite ? "Needs write access to this environment" : pushLink ? `Already receiving from ${pushLink.namespace}/${pushLink.secretName}` : undefined
+                        }
                         onClick={() => setDirection("push")}
                       >
                         Secret <ArrowRight /> Vault
@@ -507,7 +526,9 @@ export function KubernetesLinks({ session, projectName, environmentName, envDek,
                       {direction === "pull"
                         ? `The operator creates the ${kind} and keeps it in step with this environment.`
                         : "The Secret wins for the keys it has: they are added here or overwritten. Keys it doesn't have are left alone; nothing is deleted."}
-                      {pushLink &&
+                      {!canWrite && " Secret → Vault is off: it writes into this environment, and you can only read it."}
+                      {canWrite &&
+                        pushLink &&
                         ` Secret → Vault is off: this environment already receives from ${pushLink.namespace}/${pushLink.secretName}, and only one Secret can push into an environment. Unlink it to use another.`}
                     </p>
                   </div>

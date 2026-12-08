@@ -833,7 +833,7 @@ describe("zero-knowledge hub", () => {
     assert.equal((await alice.api.projects.list({ tenantId: org.id })).length, 0);
   });
 
-  it("access carries separate delete, share and rotate permissions on top of read/write", async () => {
+  it("access carries separate delete, share, rotate and kubernetes permissions on top of read/write", async () => {
     const alice = admin;
     // Fresh accounts, with the shared address's rate limit reset so the earlier tests don't count.
     await db.deleteFrom("rate_limits").execute();
@@ -903,7 +903,7 @@ describe("zero-knowledge hub", () => {
       );
     }
     const access = await bobNow.api.environments.listAccess(loc);
-    assert.deepEqual(access.find((a: any) => a.username === "alice")?.caps, ["delete", "share", "rotate"]);
+    assert.deepEqual(access.find((a: any) => a.username === "alice")?.caps, ["delete", "share", "rotate", "kubernetes"]);
     assert.deepEqual(access.find((a: any) => a.username === "erin")?.caps, []);
     // Once erin holds delete she is above a plain sharer, who can no longer rewrite her access.
     await grant(erin, "write", ["delete"]);

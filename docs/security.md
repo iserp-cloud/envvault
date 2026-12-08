@@ -76,7 +76,11 @@ Workspace owners and admins can bundle per-environment **Read / Update / Delete*
 - **Access granted directly is never lowered or removed by a group.** The server records which part of each grant was direct, so leaving a group goes back to exactly that part. Grants made before groups existed count as direct.
 - Removing access re-keys the environment.
 - If access doesn't match the groups (a failure, a cancelled key fingerprint prompt, a closed page, or access changed by hand), every owner or admin sees the changes they have permission to make on the Users and Groups pages, and can **Review and apply** them.
-- **Who can see what.** Owners and admins see every group. A member sees only the groups they are in. The Kubernetes cluster list is shown to owners, admins and people who can share an environment. Service tokens can't list groups or members or look up anyone's key.
+- **Who can see what.** Owners and admins see every group. A member sees only the groups they are in. The Kubernetes cluster list is shown to owners, admins and people with the Kubernetes permission on an environment. Service tokens can't list groups or members or look up anyone's key.
+
+## Kubernetes permission
+
+Linking an environment to a cluster needs the **Kubernetes** permission on it (managers have it). It lets the holder give that environment's key to a cluster token, at no more than their own level, and to nobody else; sharing with people still needs **Share**. Treat it as access to the secrets: a link copies them into a namespace the operator allows, where anyone who can read Secrets there can see them. A Secret → Vault link also needs write access. Connecting a cluster and renewing its token stay with workspace owners and admins.
 
 ## Service tokens (CI/CD)
 

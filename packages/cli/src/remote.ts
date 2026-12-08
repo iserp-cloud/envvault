@@ -157,7 +157,7 @@ type HubClient = {
       export: (input: Loc) => Promise<Array<{ id: string; version: number; payload: SealedBox }>>;
     };
     grantAccess: (
-      input: Loc & { username: string; level: AccessLevel; caps: string[]; wrappedEnvDek: string; keyVersion: number },
+      input: Loc & { username: string; level: AccessLevel; caps: string[]; capsComplete: boolean; wrappedEnvDek: string; keyVersion: number },
     ) => Promise<{ ok: true }>;
     listAccess: (input: Loc) => Promise<AccessEntry[]>;
     rotate: (

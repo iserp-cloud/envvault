@@ -9,14 +9,15 @@ describe("access permissions", () => {
   });
 
   it("gives a manager every permission and a writer only what's listed", () => {
-    assert.deepEqual(effectiveCaps("manage", ""), ["delete", "share", "rotate"]);
+    assert.deepEqual(effectiveCaps("manage", ""), ["delete", "share", "rotate", "kubernetes"]);
     assert.deepEqual(effectiveCaps("write", "share"), ["share"]);
     assert.equal(hasCap("write", "", "delete"), false);
     assert.equal(hasCap("read", "delete", "delete"), true);
   });
 
   it("stores write plus every permission as a manager", () => {
-    assert.deepEqual(normalizeGrant("write", ["delete", "share", "rotate"]), { level: "manage", caps: [] });
+    assert.deepEqual(normalizeGrant("write", ["delete", "share", "rotate", "kubernetes"]), { level: "manage", caps: [] });
+    assert.equal(normalizeGrant("write", ["delete", "share", "rotate"]).level, "write");
     assert.deepEqual(normalizeGrant("manage", ["delete"]), { level: "manage", caps: [] });
     assert.deepEqual(normalizeGrant("read", ["share", "bogus"]), { level: "read", caps: ["share"] });
   });

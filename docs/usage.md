@@ -5,7 +5,7 @@
 1. Open the hub URL (local `http://localhost:3847` or your Worker).
 2. **Sign up** / **Sign in**.
 3. Work in **Personal** or an **organization** tenant.
-4. Create projects and environments; open the environment's access pane (the gear icon) to choose each member's level and extra permissions: **Delete**, **Share**, **Rotate keys**. *Manager* grants all three.
+4. Create projects and environments; open the environment's access pane (the gear icon) to choose each member's level and extra permissions: **Delete**, **Share**, **Rotate keys**, **Kubernetes**. *Manager* grants all four.
 5. **Version history** (clock icon on an environment): every save keeps the previous version (newest 50 per environment). Open one to see what restoring it would add, remove or change, then **Restore** to load it into the editor as a draft — review and save, which records a new version (the old one stays). Users with the Delete permission can delete individual versions. Anyone who can read an environment can read its history.
 
 ## CLI (hub-aware)

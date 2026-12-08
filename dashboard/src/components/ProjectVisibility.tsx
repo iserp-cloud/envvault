@@ -43,6 +43,7 @@ import {
 import { ItemList } from "@/components/ui/item-list";
 
 const CAP_HINTS: Record<AclCap, string> = {
+  kubernetes: "Link this environment to a Kubernetes cluster, which copies its secrets there",
   delete: "Delete the environment and its saved versions",
   share: "Give other members access, and see who has it",
   rotate: "Change the key and revoke people's access",

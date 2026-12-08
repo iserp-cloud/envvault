@@ -1,6 +1,7 @@
 import { directAfterGrant } from "../../db/direct-grant.js";
 import { deleteK8sLinksForEnv } from "../../db/k8s.js";
 import { publishEnvChange } from "../../k8s/watch.js";
+import { isClusterAccount } from "./k8s.js";
 import { ORPCError } from "@orpc/server";
 import { recordAudit } from "../../audit.js";
 import { z } from "zod";
@@ -36,6 +37,10 @@ import {
   ACL_CAPS,
   MAX_ENVS_PER_PROJECT,
   covers,
+  hasCap,
+  parseCaps,
+  type AclCap,
+  type AclLevel,
   describeAccess,
   effectiveCaps,
   normalizeEnvName,
@@ -262,6 +267,26 @@ export const environmentsSaveEnv = authed
     return { name: envName, updatedAt };
   });
 
+type Stored = { level: AclLevel; caps: string };
+
+/**
+ * The grant a request asks for. A client from before the `kubernetes` capability can't ask for it or mean to
+ * remove it, so what the person holds stays, and a manager ticking everything it knows still makes a manager.
+ */
+function requestedGrant(
+  input: { level: AclLevel; caps: AclCap[]; capsComplete: boolean },
+  actor: Stored,
+  existing: Stored | undefined,
+) {
+  const caps: string[] = [...input.caps];
+  if (!input.capsComplete && !caps.includes("kubernetes")) {
+    const everything = input.level === "write" && ACL_CAPS.every((c) => c === "kubernetes" || caps.includes(c));
+    if (everything && actor.level === "manage") return normalizeGrant("manage", []);
+    if (existing && parseCaps(existing.caps).includes("kubernetes")) caps.push("kubernetes");
+  }
+  return normalizeGrant(input.level, caps);
+}
+
 export const environmentsGrantAccess = authed
   .input(
     LocationSchema.extend({
@@ -274,16 +299,28 @@ export const environmentsGrantAccess = authed
       keyVersion: z.number().int().min(1),
       /** Set when applying access groups, so what was granted directly is remembered. */
       viaGroup: z.boolean().default(false),
+      /** Set by clients that know every capability, so one left out of `caps` is meant to be removed. */
+      capsComplete: z.boolean().default(false),
     }),
   )
   .handler(async ({ input, context }) => {
     const actor = requireHuman((context as AuthedContext).auth);
     const db = dbOf(context);
     const envName = envNameOrThrow(input.name);
-    const { acl: actorAcl } = await requireEnvironmentAccess(
-      db, input.tenantId, input.project, envName, actor, "read", "share",
-    );
-    const grant = normalizeGrant(input.level, input.caps);
+    const { acl: actorAcl } = await requireEnvironmentAccess(db, input.tenantId, input.project, envName, actor, "read");
+    const target = input.username.trim().toLowerCase();
+    const existingAcl = await getEnvironmentAcl(db, input.tenantId, input.project, envName, target);
+    const grant = requestedGrant(input, actorAcl, existingAcl);
+    if (!hasCap(actorAcl.level, actorAcl.caps, "share")) {
+      // The Kubernetes permission reaches only as far as linking needs: a cluster token, plain read or write.
+      const forCluster =
+        hasCap(actorAcl.level, actorAcl.caps, "kubernetes") &&
+        grant.level !== "manage" && grant.caps.length === 0 &&
+        (await isClusterAccount(db, input.tenantId, target));
+      if (!forCluster) {
+        throw new ORPCError("FORBIDDEN", { message: 'Requires the "share" permission on this environment' });
+      }
+    }
     // You can hand out only what you hold, so sharing never raises anyone above yourself.
     if (!covers(actorAcl, { level: grant.level, caps: grant.caps })) {
       throw new ORPCError("FORBIDDEN", {
@@ -291,7 +328,6 @@ export const environmentsGrantAccess = authed
       });
     }
 
-    const target = input.username.trim().toLowerCase();
     const tenant = await getTenant(db, input.tenantId);
     if (tenant && target === tenant.owner_username) {
       // Granting replaces the target's key and level; a manager must not be able to
@@ -310,7 +346,6 @@ export const environmentsGrantAccess = authed
     }
     // Re-granting replaces the target's access, so it can't be used to demote (or otherwise
     // rewrite) someone who holds more than you do.
-    const existingAcl = await getEnvironmentAcl(db, input.tenantId, input.project, envName, target);
     if (existingAcl && !covers(actorAcl, existingAcl)) {
       throw new ORPCError("FORBIDDEN", {
         message: `${target} has access you don't have, so you can't change it`,

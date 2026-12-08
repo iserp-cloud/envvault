@@ -5,7 +5,7 @@ import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
-import { openDb } from "../src/db/index.js";
+import { ensureSchema, openDb } from "../src/db/index.js";
 import { describeTarget, peekSchemaVersion, SCHEMA_VERSION } from "../src/db/status.js";
 
 describe("schema status", () => {
@@ -66,5 +66,58 @@ describe("upgrading a database made before access groups", () => {
     raw.close();
     await assert.rejects(openDb(target), /views may not be indexed/);
     assert.equal(await peekSchemaVersion(target), "zk-6");
+  });
+});
+
+describe("upgrading to the kubernetes permission", () => {
+  const dir = mkdtempSync(join(tmpdir(), "envvault-kube-"));
+  after(() => rmSync(dir, { recursive: true, force: true }));
+
+  const rows = [
+    // username, level, caps, direct
+    ["sharer", "read", "share", null],
+    ["raised", "write", "delete,share", "read:share"],
+    ["plain", "write", "delete", null],
+    ["boss", "manage", "", null],
+  ] as const;
+
+  /** A database from before the permission: the grants above, version zk-6.1, never backfilled. */
+  function before(name: string) {
+    return async () => {
+      const source = join(dir, `source-${name}`);
+      await (await openDb(source)).destroy();
+      const target = join(dir, name);
+      copyFileSync(source, target);
+      const raw = new Database(target);
+      const insert = raw.prepare("INSERT INTO environment_acl (tenant_id, project_name, env_name, username, level, caps, direct) VALUES ('t', 'p', 'e', ?, ?, ?, ?)");
+      for (const r of rows) insert.run(...r);
+      raw.exec("DELETE FROM settings WHERE key = 'kubernetes_cap'; UPDATE settings SET value = 'zk-6.1' WHERE key = 'schema_version'");
+      raw.close();
+      return target;
+    };
+  }
+  const read = (target: string) => {
+    const raw = new Database(target, { readonly: true });
+    const out = raw.prepare("SELECT username, caps, direct FROM environment_acl ORDER BY username").all();
+    raw.close();
+    return out;
+  };
+
+  it("gives it to everyone who could link before, once", async () => {
+    const target = await before("old.db")();
+    assert.notEqual(await peekSchemaVersion(target), SCHEMA_VERSION);
+    const db = await openDb(target);
+    assert.deepEqual(read(target), [
+      { username: "boss", caps: "", direct: null },
+      { username: "plain", caps: "delete", direct: null },
+      { username: "raised", caps: "delete,share,kubernetes", direct: "read:share,kubernetes" },
+      { username: "sharer", caps: "share,kubernetes", direct: null },
+    ]);
+    // Unticked afterwards, then rolled back and upgraded again: it stays unticked.
+    await sql`UPDATE environment_acl SET caps = 'share' WHERE username = 'sharer'`.execute(db);
+    await sql`UPDATE settings SET value = 'zk-6.1' WHERE key = 'schema_version'`.execute(db);
+    await ensureSchema(db);
+    assert.equal((read(target)[3] as { caps: string }).caps, "share");
+    await db.destroy();
   });
 });

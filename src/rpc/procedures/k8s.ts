@@ -68,16 +68,20 @@ function linkView(l: Awaited<ReturnType<typeof getK8sLink>> & {}) {
   };
 }
 
-/** Only a person who may share the environment can link it (linking hands a key to the cluster token). */
-async function requireSharer(context: unknown, tenantId: string, project: string, env: string) {
+/** Linking hands the key to a cluster token, so it has its own permission. */
+async function requireLinker(context: unknown, tenantId: string, project: string, env: string) {
   const actor = requireHuman((context as AuthedContext).auth);
-  await requireEnvironmentAccess(dbOf(context as AuthedContext), tenantId, project, env, actor, "read", "share");
+  await requireEnvironmentAccess(dbOf(context as AuthedContext), tenantId, project, env, actor, "read", "kubernetes");
   return actor;
 }
 
-async function requireClusterAccount(db: ReturnType<typeof dbOf>, tenantId: string, cluster: string) {
+export async function isClusterAccount(db: ReturnType<typeof dbOf>, tenantId: string, cluster: string): Promise<boolean> {
   const user = await getUser(db, cluster);
-  if (!user || user.kind !== "service" || user.service_tenant !== tenantId || !cluster.startsWith(CLUSTER_PREFIX)) {
+  return user?.kind === "service" && user.service_tenant === tenantId && cluster.startsWith(CLUSTER_PREFIX);
+}
+
+async function requireClusterAccount(db: ReturnType<typeof dbOf>, tenantId: string, cluster: string) {
+  if (!(await isClusterAccount(db, tenantId, cluster))) {
     throw new ORPCError("BAD_REQUEST", { message: "Not a cluster token of this workspace" });
   }
 }
@@ -129,8 +133,10 @@ export const k8sLinksCreate = authed
   )
   .handler(async ({ input, context }) => {
     const db = dbOf(context);
-    const actor = await requireSharer(context, input.tenantId, input.project, input.name);
+    const actor = await requireLinker(context, input.tenantId, input.project, input.name);
     await requireClusterAccount(db, input.tenantId, input.cluster);
+    // A push writes the Secret's keys into the environment, so the person linking must be able to write there.
+    if (input.direction === "push") await requireEnvironmentAccess(db, input.tenantId, input.project, input.name, actor, "write");
 
     if (input.direction === "push" && input.kind !== "Secret") {
       throw new ORPCError("BAD_REQUEST", { message: "Only a Secret can push into an environment" });
@@ -205,7 +211,7 @@ export const k8sLinksAdopt = authed
     const db = dbOf(context);
     const link = await getK8sLink(db, input.tenantId, input.id);
     if (!link) throw new ORPCError("NOT_FOUND", { message: "Link not found" });
-    const actor = await requireSharer(context, input.tenantId, link.project_name, link.env_name);
+    const actor = await requireLinker(context, input.tenantId, link.project_name, link.env_name);
     if (link.direction !== "pull") {
       throw new ORPCError("BAD_REQUEST", { message: "Only a link that writes a Secret or ConfigMap can take one over" });
     }
@@ -234,7 +240,7 @@ export const k8sLinksDelete = authed
     const db = dbOf(context);
     const link = await getK8sLink(db, input.tenantId, input.id);
     if (!link) throw new ORPCError("NOT_FOUND", { message: "Link not found" });
-    const actor = await requireSharer(context, input.tenantId, link.project_name, link.env_name);
+    const actor = await requireLinker(context, input.tenantId, link.project_name, link.env_name);
     await deleteK8sLink(db, input.tenantId, input.id);
     let revoked = false;
     if ((await countK8sLinksOnEnv(db, input.tenantId, link.project_name, link.env_name, link.cluster)) === 0) {
@@ -255,9 +261,9 @@ export const k8sLinksDelete = authed
     return { ok: true as const, revoked };
   });
 
-async function canShareSomething(db: ReturnType<typeof dbOf>, tenantId: string, username: string): Promise<boolean> {
+async function canLinkSomething(db: ReturnType<typeof dbOf>, tenantId: string, username: string): Promise<boolean> {
   const rows = await db.selectFrom("environment_acl").select(["level", "caps"]).where("tenant_id", "=", tenantId).where("username", "=", username).execute();
-  return rows.some((r) => hasCap(r.level, r.caps, "share"));
+  return rows.some((r) => hasCap(r.level, r.caps, "kubernetes"));
 }
 
 export const k8sClustersList = authed
@@ -267,8 +273,8 @@ export const k8sClustersList = authed
     const username = requireHuman((context as AuthedContext).auth);
     const { role } = await requireActiveMember(db, input.tenantId, username);
     // The list names clusters and namespaces: for those who manage tokens or can link an environment.
-    if (role !== "owner" && role !== "admin" && !(await canShareSomething(db, input.tenantId, username))) {
-      throw new ORPCError("FORBIDDEN", { message: "Only owners, admins and people who can share an environment can list clusters" });
+    if (role !== "owner" && role !== "admin" && !(await canLinkSomething(db, input.tenantId, username))) {
+      throw new ORPCError("FORBIDDEN", { message: "Only owners, admins and people with the Kubernetes permission on an environment can list clusters" });
     }
     const seen = new Map((await listK8sClusters(db, input.tenantId)).map((c) => [c.cluster, c]));
     const accounts = (await listServiceAccounts(db, input.tenantId)).filter((a) => a.username.startsWith(CLUSTER_PREFIX));

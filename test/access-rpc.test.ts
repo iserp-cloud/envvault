@@ -166,11 +166,71 @@ describe("access procedures", () => {
     assert.deepEqual(await token.projects.list({ tenantId: orgId }), []);
   });
 
-  it("only owners, admins and people who can share see the cluster list", async () => {
-    await assert.rejects(member.api.k8s.clusters.list({ tenantId: orgId }), /share/);
-    assert.deepEqual(await owner.api.k8s.clusters.list({ tenantId: orgId }), []);
-    await grantAccess(owner.api, { tenantId: orgId, project: "api", name: "default", username: "bob", level: "write", caps: ["share"], wrappedEnvDek: await wrapSecretForPublicKey(dek, member.publicKey) });
-    assert.deepEqual(await member.api.k8s.clusters.list({ tenantId: orgId }), []);
+  describe("the kubernetes permission", () => {
+    let kubeDek: string;
+    let cluster: { username: string; publicKey: string };
+    const at = () => ({ tenantId: orgId, project: "kube", name: "default" });
+    const link = (secretName: string, direction = "pull") => ({ ...at(), cluster: cluster.username, namespace: "apps", secretName, direction });
+    const give = async (by: User, to: { username: string; publicKey: string }, level: string, extra: object = {}) =>
+      grantAccess(by.api, { ...at(), username: to.username, level, wrappedEnvDek: await wrapSecretForPublicKey(kubeDek, to.publicKey), ...extra });
+    const bobHolds = async () => {
+      const row = (await owner.api.environments.listAccess(at())).find((a: any) => a.username === "bob");
+      return { level: row.level, caps: row.caps };
+    };
+
+    before(async () => {
+      kubeDek = await makeProject(owner, orgId, "kube");
+      const keys = await generateIdentityKeyPair();
+      const made = await owner.api.serviceAccounts.create({ tenantId: orgId, name: "k8s-main", publicKey: keys.publicKey });
+      cluster = { username: made.username, publicKey: keys.publicKey };
+    });
+
+    it("share alone no longer links an environment or lists clusters", async () => {
+      await give(owner, member, "write", { caps: ["share"], capsComplete: true });
+      await give(owner, cluster, "read");
+      await assert.rejects(member.api.k8s.links.create(link("a")), /"kubernetes" permission/);
+      await assert.rejects(member.api.k8s.clusters.list({ tenantId: orgId }), /Kubernetes/);
+    });
+
+    it("kubernetes lists clusters, gives a cluster token the key, links and unlinks", async () => {
+      await give(owner, member, "read", { caps: ["kubernetes"], capsComplete: true });
+      assert.equal((await member.api.k8s.clusters.list({ tenantId: orgId })).length, 1);
+      await give(member, cluster, "read");
+      const made = await member.api.k8s.links.create(link("a"));
+      assert.equal((await member.api.k8s.links.delete({ tenantId: orgId, id: made.id })).revoked, true);
+    });
+
+    it("kubernetes does not let you give people access, or give a cluster more than you hold", async () => {
+      await assert.rejects(give(member, owner, "read"), /owner|share/);
+      await assert.rejects(give(member, member, "read"), /"share" permission/);
+      const ci = await generateIdentityKeyPair();
+      const token = await owner.api.serviceAccounts.create({ tenantId: orgId, name: "ci-kube", publicKey: ci.publicKey });
+      await assert.rejects(give(member, { username: token.username, publicKey: ci.publicKey }, "read"), /"share" permission/);
+      await assert.rejects(give(member, cluster, "write"), /more access than you have/);
+      await assert.rejects(give(member, cluster, "read", { caps: ["kubernetes"] }), /"share" permission/);
+    });
+
+    it("a Secret → Vault link needs write as well", async () => {
+      await give(owner, cluster, "write");
+      await assert.rejects(member.api.k8s.links.create(link("b", "push")), /Requires write access/);
+    });
+
+    it("a client that doesn't know the permission leaves it as it was", async () => {
+      await give(owner, member, "write", { caps: ["share"] });
+      assert.deepEqual(await bobHolds(), { level: "write", caps: ["share", "kubernetes"] });
+      await give(owner, member, "write", { caps: ["share"], capsComplete: true });
+      assert.deepEqual(await bobHolds(), { level: "write", caps: ["share"] });
+      await give(owner, member, "read");
+      assert.deepEqual(await bobHolds(), { level: "read", caps: [] }, "nothing to keep");
+    });
+
+    it("an older client ticking everything it knows still makes a manager", async () => {
+      await give(owner, member, "write", { caps: ["delete", "share", "rotate"] });
+      assert.equal((await bobHolds()).level, "manage");
+      await give(owner, member, "write", { caps: ["delete", "share", "rotate"], capsComplete: true });
+      assert.deepEqual(await bobHolds(), { level: "write", caps: ["delete", "share", "rotate"] });
+      await give(owner, member, "read", { capsComplete: true });
+    });
   });
 
   it("removing a member takes their access and their group memberships", async () => {

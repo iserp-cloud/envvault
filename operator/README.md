@@ -111,7 +111,7 @@ kubectl -n prod get envvaultpushes     # short name: evp
 
 ### Linking from the dashboard
 
-Instead of writing a resource per Secret, install the operator once with a **cluster token** and link environments to Secrets from the dashboard's **Kubernetes** tab (the Boxes button on an environment; needs the "share" capability on it).
+Instead of writing a resource per Secret, install the operator once with a **cluster token** and link environments to Secrets from the dashboard's **Kubernetes** tab (the Boxes button on an environment; needs the "Kubernetes" permission on it).
 
 1. In the dashboard, create a cluster token (it is a service token named `k8s-<name>`, with no access yet) and store it in the cluster:
    ```sh
@@ -181,7 +181,7 @@ Link `default` as the ConfigMap `app-config` and `db` as the Secret `app-db`, an
 - **Unlink** stops updates and removes the operator's labels; the Secret and its values stay. When it is the cluster's last link on that environment, the cluster token's access to it is revoked.
 - Status (`Synced`, `Pushed`, `TargetConflict`, …) and key counts are reported back and shown in the dashboard. Namespaces outside the allow-list report `NamespaceNotAllowed`.
 - **Token expiry.** The cluster token lasts a year. The dashboard shows its expiry from 30 days ahead, with an **Extend a year** button on the cluster: the same token gets more time, so nothing changes in the cluster. Do this before it expires.
-- **If it expired anyway** the operator stops syncing and the cluster shows "Token expired", but Secrets already in the cluster are untouched. Press **Replace token** (needs owner or admin, and "share" on every linked environment): a new token is made with the same access, the links move to it, and the old one is retired. Put the new token into the cluster with the command shown (it replaces the Secret's content; the operator picks it up within a minute, with no restart). An expired token cannot be extended because its key can no longer be recovered, which is why a new one is needed.
+- **If it expired anyway** the operator stops syncing and the cluster shows "Token expired", but Secrets already in the cluster are untouched. Press **Replace token** (needs owner or admin, and "Kubernetes" or "share" on every linked environment): a new token is made with the same access, the links move to it, and the old one is retired. Put the new token into the cluster with the command shown (it replaces the Secret's content; the operator picks it up within a minute, with no restart). An expired token cannot be extended because its key can no longer be recovered, which is why a new one is needed.
 - Needs a hub that has the Kubernetes routes (this release or later).
 
 ## Behaviour

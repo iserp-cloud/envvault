@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **`access grant --caps kubernetes`**: linking an environment to a cluster is now its own permission, apart from
+  `share`. Needs a hub with the same change. An older CLI can't give or remove it; re-granting with one leaves it as
+  it was.
+
 ## 0.4.3
 
 ### Changed
